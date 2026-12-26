@@ -30,6 +30,37 @@ function toast(msg) {
   window.__t = setTimeout(() => el.classList.add("hidden"), 3400);
 }
 
+function formatStatusLabel(status) {
+  switch ((status || "").toLowerCase()) {
+    case "pending":
+      return "En attente";
+    case "approved":
+      return "Approuvé";
+    case "rejected":
+      return "Refusé";
+    default:
+      return "En attente";
+  }
+}
+
+function renderPendingDepositBanner(deposits = []) {
+  const banner = document.getElementById("pending-deposit-banner");
+  const text = document.getElementById("pending-deposit-text");
+  if (!banner || !text) return;
+
+  const pending = (deposits || []).filter(
+    (d) => (d.status || "").toLowerCase() === "pending"
+  );
+  if (!pending.length) {
+    banner.classList.add("hidden");
+    return;
+  }
+
+  const totalPending = pending.reduce((sum, d) => sum + Number(d.amount || 0), 0);
+  text.textContent = `${pending.length} dépôt(s) ($${totalPending.toFixed(2)} USDT) — Statut : ${formatStatusLabel("pending")}.`;
+  banner.classList.remove("hidden");
+}
+
 function getRate(balance) {
   if (balance >= 1000) return 0.04;
   if (balance >= 200) return 0.0315;
@@ -165,8 +196,8 @@ function getSignalClockParts() {
 }
 
 function getSignalWindowState() {
-  const START_SEC = 19 * 3600;       // 19:00:00
-  const END_SEC = 20 * 3600 + 30 * 60; // 20:30:00
+  const START_SEC = 19 * 3600;
+  const END_SEC = 20 * 3600 + 30 * 60;
   const DAY_SEC = 24 * 3600;
   const { totalSec } = getSignalClockParts();
 
@@ -270,6 +301,18 @@ async function loadTeamNetwork(prof) {
   }
 }
 
+async function refreshUserDepositsBanner() {
+  if (!sb || !currentUser) return;
+  const { data: myDeps } = await sb
+    .from("deposits")
+    .select("id, amount, status, created_at")
+    .eq("user_id", currentUser.id)
+    .order("created_at", { ascending: false })
+    .limit(20);
+
+  renderPendingDepositBanner(myDeps || []);
+}
+
 async function refreshDashboard() {
   if (!sb || !currentUser) return;
 
@@ -307,6 +350,7 @@ async function refreshDashboard() {
   document.getElementById("admin-menu-card")?.classList.toggle("hidden", currentProfile?.role !== "admin");
 
   await loadTeamNetwork(currentProfile);
+  await refreshUserDepositsBanner();
 
   const today = new Date().toLocaleDateString("en-CA", { timeZone: SIGNAL_TZ });
   const { data: sig } = await sb
@@ -336,7 +380,7 @@ async function refreshDashboard() {
     txListEl.innerHTML = (txs || []).map(t => `
       <div class="tx-row">
         <div><strong>${t.type}</strong><br><small style="color:var(--muted)">${new Date(t.created_at).toLocaleString("fr-FR")}</small></div>
-        <div style="text-align:right"><strong>${Number(t.amount) >= 0 ? "+" : ""}$${Number(t.amount).toFixed(2)}</strong><br><small style="color:var(--cyan-bright)">${t.status}</small></div>
+        <div style="text-align:right"><strong>${Number(t.amount) >= 0 ? "+" : ""}$${Number(t.amount).toFixed(2)}</strong><br><small style="color:var(--cyan-bright)">${formatStatusLabel(t.status)}</small></div>
       </div>`).join("") || `<div class="tx-row">Aucune opération.</div>`;
   }
 
@@ -358,7 +402,7 @@ async function loadAdminQueues() {
   if (depEl) {
     depEl.innerHTML = (deps || []).map(d => `
       <div class="tx-row">
-        <div><strong>$${Number(d.amount).toFixed(2)}</strong><br><small>${d.txid || "Sans TxID"}</small></div>
+        <div><strong>$${Number(d.amount).toFixed(2)}</strong><br><small>${d.txid || "Sans TxID"} • ${formatStatusLabel(d.status)}</small></div>
         <button class="btn-ghost" onclick="approveDeposit('${d.id}')">Valider</button>
       </div>`).join("") || `<div class="tx-row">Aucun dépôt en attente.</div>`;
   }
@@ -373,7 +417,7 @@ async function loadAdminQueues() {
   if (wdEl) {
     wdEl.innerHTML = (wds || []).map(w => `
       <div class="tx-row">
-        <div><strong>$${Number(w.amount).toFixed(2)}</strong><br><small>${w.wallet_address}</small></div>
+        <div><strong>$${Number(w.amount).toFixed(2)}</strong><br><small>${w.wallet_address} • ${formatStatusLabel(w.status)}</small></div>
         <div style="display:flex;gap:6px">
           <button class="btn-ghost" onclick="reviewWd('${w.id}','approved')">OK</button>
           <button class="btn-ghost" onclick="reviewWd('${w.id}','rejected')">Refuser</button>
@@ -414,6 +458,7 @@ document.getElementById("deposit-form")?.addEventListener("submit", async (e) =>
   if (ins.error) return toast(ins.error.message);
   e.target.reset();
   toast("Preuve envoyée pour validation.");
+  await refreshUserDepositsBanner();
   openView("home");
 });
 
