@@ -513,3 +513,47 @@ if (sb) {
     if (currentUser) refreshDashboard();
   });
 }
+const REFERRAL_BONUS_RATES = { 1: 0.07, 2: 0.02, 3: 0.01 };
+
+function openReferralBonusView() {
+  openView("referral-bonus");
+  loadReferralBonusHistory();
+}
+
+async function loadReferralBonusHistory() {
+  if (!sb || !currentUser) return;
+
+  const { data, error } = await sb
+    .from("referral_bonuses")
+    .select("id, level, amount, source_email, created_at")
+    .eq("beneficiary_id", currentUser.id)
+    .order("created_at", { ascending: false })
+    .limit(50);
+
+  const listEl = document.getElementById("ref-bonus-list");
+  const totalEl = document.getElementById("ref-bonus-total");
+
+  if (error || !Array.isArray(data)) {
+    if (totalEl) totalEl.textContent = "$0.00";
+    if (listEl) listEl.innerHTML = `<div class="tx-row">Aucun bonus enregistré pour le moment.</div>`;
+    return;
+  }
+
+  const total = data.reduce((sum, r) => sum + Number(r.amount || 0), 0);
+  if (totalEl) totalEl.textContent = `$${total.toFixed(2)}`;
+
+  if (listEl) {
+    listEl.innerHTML = data.length
+      ? data.map((r) => `
+        <div class="tx-row">
+          <div>
+            <strong>${r.source_email || "Filleul"}</strong><br>
+            <small style="color:var(--muted)">Niveau ${r.level} • ${new Date(r.created_at).toLocaleString("fr-FR")}</small>
+          </div>
+          <div style="text-align:right">
+            <strong class="emerald">+$${Number(r.amount || 0).toFixed(2)}</strong>
+          </div>
+        </div>`).join("")
+      : `<div class="tx-row">Aucun bonus de parrainage reçu pour le moment.</div>`;
+  }
+}
