@@ -1,6 +1,8 @@
 const SUPABASE_URL = "https://pxmiemecxahdtyzbanji.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_vyOv_ee_OCKkXrUwQbwgLQ_o0ARlxr5";
 const DEPOSIT_WALLET = "0x67eabDDC044Ff4e7E1B7c4cc462922e79454bed7";
+const SIMPLEX_CHAT_URL = "https://smp12.simplex.im/g#U212y5B5c7R4gndPrPZtE8Ktb1ZWnS2jxaQVIMKqT9U";
+const SIGNAL_TZ = "Africa/Porto-Novo";
 
 function hasValidSupabaseConfig() {
   return (
@@ -16,10 +18,12 @@ const sb = hasValidSupabaseConfig()
 
 let authMode = "signup";
 let currentUser = null;
+let currentProfile = null;
 let currentSignalCode = null;
 
 function toast(msg) {
   const el = document.getElementById("toast");
+  if (!el) return;
   el.textContent = msg;
   el.classList.remove("hidden");
   clearTimeout(window.__t);
@@ -102,51 +106,163 @@ function openView(name) {
   document.querySelectorAll(".bnav").forEach(b => b.classList.toggle("active", b.dataset.view === name));
 }
 
+function openSimpleXCommunity() {
+  window.open(SIMPLEX_CHAT_URL, "_blank", "noopener,noreferrer");
+}
+
 function copyWallet() {
   navigator.clipboard.writeText(DEPOSIT_WALLET).then(() => toast("Adresse BEP-20 copiée."));
 }
 
 function copySignalCode() {
+  const win = getSignalWindowState();
+  if (!win.isOpen) return toast("La fenêtre du signal (19h00 - 20h30) est fermée.");
   if (!currentSignalCode) return toast("Aucun code actif pour le moment.");
   navigator.clipboard.writeText(currentSignalCode).then(() => toast("Code du signal copié."));
 }
 
 function copyRefCode() {
-  const code = document.getElementById("my-ref-code").textContent;
+  const code = (document.getElementById("my-ref-code")?.textContent || "").trim();
+  if (!code || code === "EN COURS") return toast("Code personnel non disponible.");
   navigator.clipboard.writeText(code).then(() => toast("Code parrain copié."));
 }
 
 function copyRefLink() {
-  const link = document.getElementById("my-ref-link").textContent;
+  const link = (document.getElementById("my-ref-link")?.textContent || "").trim();
+  if (!link) return toast("Lien non disponible.");
   navigator.clipboard.writeText(link).then(() => toast("Lien d'invitation copié."));
 }
 
+function getSignalClockParts() {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: SIGNAL_TZ,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false
+  }).formatToParts(new Date());
+
+  const get = (type) => Number(parts.find(p => p.type === type)?.value || 0);
+  const hour = get("hour");
+  const minute = get("minute");
+  const second = get("second");
+  const totalSec = hour * 3600 + minute * 60 + second;
+  return { hour, minute, second, totalSec };
+}
+
+function getSignalWindowState() {
+  const START_SEC = 19 * 3600;       // 19:00:00
+  const END_SEC = 20 * 3600 + 30 * 60; // 20:30:00
+  const DAY_SEC = 24 * 3600;
+  const { totalSec } = getSignalClockParts();
+
+  if (totalSec >= START_SEC && totalSec <= END_SEC) {
+    const remainingSec = END_SEC - totalSec;
+    return { status: "open", isOpen: true, remainingSec, label: "OUVERT (19h00 - 20h30)" };
+  }
+
+  const remainingSec = totalSec < START_SEC
+    ? START_SEC - totalSec
+    : (DAY_SEC - totalSec) + START_SEC;
+
+  return {
+    status: totalSec < START_SEC ? "before" : "closed",
+    isOpen: false,
+    remainingSec,
+    label: totalSec < START_SEC ? "VERROUILLÉ (ouvre à 19h00)" : "FERMÉ (retour demain 19h00)"
+  };
+}
+
+function formatDuration(sec) {
+  const h = String(Math.floor(sec / 3600)).padStart(2, "0");
+  const m = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
+  const s = String(Math.floor(sec % 60)).padStart(2, "0");
+  return `${h}:${m}:${s}`;
+}
+
+function updateSignalWindowUI() {
+  const win = getSignalWindowState();
+  const cdEl = document.getElementById("signal-countdown");
+  const codeEl = document.getElementById("daily-signal-code");
+  const metaEl = document.getElementById("signal-meta");
+  const redeemBtn = document.querySelector("#redeem-form button[type='submit']");
+  const redeemInput = document.getElementById("redeem-code-input");
+
+  if (cdEl) cdEl.textContent = formatDuration(win.remainingSec);
+
+  if (!win.isOpen) {
+    if (codeEl) codeEl.textContent = "FERMÉ";
+    if (metaEl) metaEl.textContent = `${win.label} • Fenêtre stricte 19h00 à 20h30 (WAT).`;
+    if (redeemBtn) redeemBtn.disabled = true;
+    if (redeemInput) redeemInput.disabled = true;
+  } else {
+    if (redeemBtn) redeemBtn.disabled = false;
+    if (redeemInput) redeemInput.disabled = false;
+    if (codeEl) codeEl.textContent = currentSignalCode || "EN ATTENTE";
+  }
+}
+
+async function fetchTeamRows(userId) {
+  const rpcPrimary = await sb.rpc("get_my_team", { target_user: userId });
+  if (!rpcPrimary.error && Array.isArray(rpcPrimary.data)) {
+    return rpcPrimary.data;
+  }
+  const rpcFallback = await sb.rpc("get_team_network");
+  if (!rpcFallback.error && Array.isArray(rpcFallback.data)) {
+    return rpcFallback.data;
+  }
+  return [];
+}
+
 async function loadTeamNetwork(prof) {
-  const code = prof?.referral_code || "STR-ADMIN";
-  const link = `${window.location.origin}${window.location.pathname}?ref=${encodeURIComponent(code)}`;
-  document.getElementById("my-ref-code").textContent = code;
-  document.getElementById("my-ref-link").textContent = link;
+  const code = (prof?.referral_code || "").trim();
+  const link = code
+    ? `${window.location.origin}${window.location.pathname}?ref=${encodeURIComponent(code)}`
+    : "Code personnel en cours d'attribution";
 
-  const { data, error } = await sb.rpc("get_team_network");
-  if (error) return;
+  const codeEl = document.getElementById("my-ref-code");
+  const linkEl = document.getElementById("my-ref-link");
+  if (codeEl) codeEl.textContent = code || "EN COURS";
+  if (linkEl) linkEl.textContent = link;
 
-  const rows = data || [];
-  document.getElementById("count-l1").textContent = rows.filter(r => r.level === 1).length;
-  document.getElementById("count-l2").textContent = rows.filter(r => r.level === 2).length;
-  document.getElementById("count-l3").textContent = rows.filter(r => r.level === 3).length;
-  document.getElementById("count-total").textContent = rows.length;
+  const rows = await fetchTeamRows(currentUser.id);
+  const l1 = rows.filter(r => Number(r.level) === 1).length;
+  const l2 = rows.filter(r => Number(r.level) === 2).length;
+  const l3 = rows.filter(r => Number(r.level) === 3).length;
 
-  document.getElementById("team-list").innerHTML = rows.length
-    ? rows.map(r => `
-      <div class="tx-row">
-        <div><strong>${r.email || "Utilisateur"}</strong><br><small style="color:#8fa3bf">${new Date(r.created_at).toLocaleDateString("fr-FR")}</small></div>
-        <span class="badge-live">Niveau ${r.level}</span>
-      </div>`).join("")
-    : `<div class="tx-row">Aucun filleul inscrit pour le moment.</div>`;
+  const setText = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = String(val);
+  };
+
+  setText("count-l1", l1);
+  setText("count-l2", l2);
+  setText("count-l3", l3);
+  setText("count-total", rows.length);
+
+  const listEl = document.getElementById("team-list");
+  if (listEl) {
+    listEl.innerHTML = rows.length
+      ? rows.map(r => `
+        <div class="tx-row">
+          <div>
+            <strong>${r.email || "Utilisateur"}</strong><br>
+            <small style="color:var(--muted)">${r.referral_code || ""}${r.created_at ? " • " + new Date(r.created_at).toLocaleDateString("fr-FR") : ""}</small>
+          </div>
+          <span class="badge-live">Niveau ${r.level}</span>
+        </div>`).join("")
+      : `<div class="tx-row">Aucun filleul inscrit pour le moment.</div>`;
+  }
 }
 
 async function refreshDashboard() {
-  const { data: prof } = await sb.from("profiles").select("*").eq("id", currentUser.id).single();
+  const { data: prof } = await sb
+    .from("profiles")
+    .select("*")
+    .eq("id", currentUser.id)
+    .single();
+
+  currentProfile = prof || null;
   const bal = Number(prof?.balance || 0);
   const rate = getRate(bal);
 
@@ -154,27 +270,37 @@ async function refreshDashboard() {
   document.getElementById("total-assets").textContent = `$${bal.toFixed(2)}`;
   document.getElementById("kpi-portfolio").textContent = `$${bal.toFixed(2)}`;
   document.getElementById("kpi-daily").textContent = `+$${(bal * rate).toFixed(2)}`;
-  document.getElementById("admin-menu-card").classList.toggle("hidden", prof?.role !== "admin");
+  document.getElementById("admin-menu-card")?.classList.toggle("hidden", prof?.role !== "admin");
 
   await loadTeamNetwork(prof);
 
-  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Porto-Novo" });
-  const { data: sig } = await sb.from("daily_signal_codes").select("*").eq("signal_date", today).maybeSingle();
-  if (sig) {
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: SIGNAL_TZ });
+  const { data: sig } = await sb
+    .from("daily_signal_codes")
+    .select("*")
+    .eq("signal_date", today)
+    .maybeSingle();
+
+  const win = getSignalWindowState();
+  if (sig && win.isOpen) {
     currentSignalCode = sig.code;
     document.getElementById("daily-signal-code").textContent = sig.code;
-    document.getElementById("signal-meta").textContent = `Paire : ${sig.pair} • Ordre : ${sig.direction} (19h00)`;
+    document.getElementById("signal-meta").textContent = `Paire : ${sig.pair} • Ordre : ${sig.direction} (19h00 - 20h30)`;
   } else {
     currentSignalCode = null;
-    document.getElementById("daily-signal-code").textContent = "EN ATTENTE";
-    document.getElementById("signal-meta").textContent = "Code non généré pour aujourd'hui.";
+    updateSignalWindowUI();
   }
 
-  const { data: txs } = await sb.from("transactions").select("*").order("created_at", { ascending: false }).limit(25);
+  const { data: txs } = await sb
+    .from("transactions")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(25);
+
   document.getElementById("tx-list").innerHTML = (txs || []).map(t => `
     <div class="tx-row">
-      <div><strong>${t.type}</strong><br><small style="color:#8fa3bf">${new Date(t.created_at).toLocaleString("fr-FR")}</small></div>
-      <div style="text-align:right"><strong>${Number(t.amount) >= 0 ? "+" : ""}$${Number(t.amount).toFixed(2)}</strong><br><small style="color:#38bdf8">${t.status}</small></div>
+      <div><strong>${t.type}</strong><br><small style="color:var(--muted)">${new Date(t.created_at).toLocaleString("fr-FR")}</small></div>
+      <div style="text-align:right"><strong>${Number(t.amount) >= 0 ? "+" : ""}$${Number(t.amount).toFixed(2)}</strong><br><small style="color:var(--cyan-bright)">${t.status}</small></div>
     </div>`).join("") || `<div class="tx-row">Aucune opération.</div>`;
 
   const { data: wds } = await sb.from("withdrawals").select("*").eq("status", "approved");
@@ -185,14 +311,24 @@ async function refreshDashboard() {
 }
 
 async function loadAdminQueues() {
-  const { data: deps } = await sb.from("deposits").select("*").eq("status", "pending").order("created_at", { ascending: false });
+  const { data: deps } = await sb
+    .from("deposits")
+    .select("*")
+    .eq("status", "pending")
+    .order("created_at", { ascending: false });
+
   document.getElementById("admin-dep-list").innerHTML = (deps || []).map(d => `
     <div class="tx-row">
       <div><strong>$${Number(d.amount).toFixed(2)}</strong><br><small>${d.txid || "Sans TxID"}</small></div>
       <button class="btn-ghost" onclick="approveDeposit('${d.id}')">Valider</button>
     </div>`).join("") || `<div class="tx-row">Aucun dépôt en attente.</div>`;
 
-  const { data: wds } = await sb.from("withdrawals").select("*").eq("status", "pending").order("created_at", { ascending: false });
+  const { data: wds } = await sb
+    .from("withdrawals")
+    .select("*")
+    .eq("status", "pending")
+    .order("created_at", { ascending: false });
+
   document.getElementById("admin-wd-list").innerHTML = (wds || []).map(w => `
     <div class="tx-row">
       <div><strong>$${Number(w.amount).toFixed(2)}</strong><br><small>${w.wallet_address}</small></div>
@@ -205,6 +341,9 @@ async function loadAdminQueues() {
 
 document.getElementById("redeem-form").addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (!getSignalWindowState().isOpen) {
+    return toast("Validation fermée : le signal est actif uniquement de 19h00 à 20h30.");
+  }
   const code = document.getElementById("redeem-code-input").value.trim();
   const { data, error } = await sb.rpc("redeem_daily_signal_code", { p_code: code });
   if (error) return toast(error.message);
@@ -222,7 +361,13 @@ document.getElementById("deposit-form").addEventListener("submit", async (e) => 
   const path = `${currentUser.id}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
   const up = await sb.storage.from("deposit-proofs").upload(path, file);
   if (up.error) return toast(up.error.message);
-  const ins = await sb.from("deposits").insert({ user_id: currentUser.id, amount, txid, proof_path: path, status: "pending" });
+  const ins = await sb.from("deposits").insert({
+    user_id: currentUser.id,
+    amount,
+    txid,
+    proof_path: path,
+    status: "pending"
+  });
   if (ins.error) return toast(ins.error.message);
   e.target.reset();
   toast("Preuve envoyée pour validation.");
@@ -245,9 +390,11 @@ document.getElementById("gen-code-form").addEventListener("submit", async (e) =>
   e.preventDefault();
   const pair = document.getElementById("sig-pair").value.trim();
   const direction = document.getElementById("sig-dir").value;
-  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Porto-Novo" });
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: SIGNAL_TZ });
   const code = `STR-${Math.floor(1000 + Math.random() * 9000)}`;
-  const { error } = await sb.from("daily_signal_codes").upsert({ signal_date: today, code, pair, direction });
+  const { error } = await sb
+    .from("daily_signal_codes")
+    .upsert({ signal_date: today, code, pair, direction });
   if (error) return toast(error.message);
   toast(`Code du jour publié : ${code}`);
   refreshDashboard();
@@ -267,17 +414,8 @@ async function reviewWd(id, decision) {
   refreshDashboard();
 }
 
-setInterval(() => {
-  const now = new Date();
-  const target = new Date();
-  target.setHours(19, 0, 0, 0);
-  if (now > target) target.setDate(target.getDate() + 1);
-  const diff = target - now;
-  const h = String(Math.floor(diff / 3600000)).padStart(2, "0");
-  const m = String(Math.floor((diff % 3600000) / 60000)).padStart(2, "0");
-  const s = String(Math.floor((diff % 60000) / 1000)).padStart(2, "0");
-  document.getElementById("signal-countdown").textContent = `${h}:${m}:${s}`;
-}, 1000);
+setInterval(updateSignalWindowUI, 1000);
+updateSignalWindowUI();
 
 if (sb) {
   sb.auth.onAuthStateChange((_ev, session) => {
