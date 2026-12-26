@@ -1,4 +1,4 @@
-const SUPABASE_URL = "https://VOTRE-PROJET.supabase.co";
+const SUPABASE_URL = "https://pxmiemecxahdtyzbanji.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_vyOv_ee_OCKkXrUwQbwgLQ_o0ARlxr5";
 const DEPOSIT_WALLET = "0x67eabDDC044Ff4e7E1B7c4cc462922e79454bed7";
 
@@ -6,8 +6,7 @@ function hasValidSupabaseConfig() {
   return (
     SUPABASE_URL.startsWith("https://") &&
     !SUPABASE_URL.includes("VOTRE-PROJET") &&
-    SUPABASE_ANON_KEY.startsWith("sb_publishable_") &&
-    SUPABASE_ANON_KEY.length > 25
+    SUPABASE_ANON_KEY.length > 20
   );
 }
 
