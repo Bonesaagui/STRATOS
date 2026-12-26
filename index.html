@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>STRATOS AI — Trading &amp; Signaux USDT</title>
+  <link rel="stylesheet" href="style.css" />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <!-- AUTH -->
+  <section id="auth-view" class="auth-wrap">
+    <div class="auth-card ai-glow">
+      <div class="auth-brand">
+        <span class="pulse-dot"></span>
+        <h1>STRATOS AI</h1>
+        <p>Exécution Quant &amp; Signaux Quotidiens • USDT BEP-20</p>
+      </div>
+
+      <div class="seg-control">
+        <button type="button" id="seg-signup" class="seg-btn active" onclick="setAuthMode('signup')">S'inscrire</button>
+        <button type="button" id="seg-login" class="seg-btn" onclick="setAuthMode('login')">Se connecter</button>
+      </div>
+
+      <form id="auth-form">
+        <div class="field">
+          <label>ADRESSE MAIL</label>
+          <input type="email" id="auth-email" placeholder="votre@email.com" required />
+        </div>
+        <div class="field">
+          <label>MOT DE PASSE</label>
+          <input type="password" id="auth-password" placeholder="••••••••" minlength="6" required />
+        </div>
+        <div class="field" id="confirm-wrap">
+          <label>CONFIRMER MOT DE PASSE</label>
+          <input type="password" id="auth-confirm" placeholder="••••••••" minlength="6" />
+        </div>
+        <div class="field" id="invite-wrap">
+          <label>CODE D'INVITATION (OBLIGATOIRE)</label>
+          <input type="text" id="auth-invite" placeholder="Ex: STR-A1B2C3 ou lien complet" />
+        </div>
+        <button type="submit" id="auth-submit" class="btn-cyan">S'inscrire</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- APP PRINCIPALE -->
+  <div id="app-view" class="hidden">
+    <header class="top-bar">
+      <div class="brand-mini">
+        <span class="pulse-dot"></span>
+        <strong>STRATOS AI</strong>
+      </div>
+      <div class="user-chip">
+        <span id="user-email-label">—</span>
+        <button type="button" class="icon-btn" onclick="signOutUser()" title="Déconnexion">↪</button>
+      </div>
+    </header>
+
+    <main class="mobile-container">
+      <!-- ACCUEIL -->
+      <section id="view-home" class="view active">
+        <div class="hero-assets ai-glow">
+          <span class="micro-label">TOTAL DES ACTIFS (USDT)</span>
+          <div class="assets-value" id="total-assets">$0.00</div>
+          <div class="mini-grid">
+            <div class="mini-box">
+              <span>Portefeuille actif</span>
+              <strong id="kpi-portfolio">$0.00</strong>
+            </div>
+            <div class="mini-box">
+              <span>Total des retraits</span>
+              <strong class="cyan" id="kpi-withdrawals">$0.00</strong>
+            </div>
+            <div class="mini-box">
+              <span>Gain signal estimé</span>
+              <strong class="emerald" id="kpi-daily">+$0.00</strong>
+            </div>
+            <div class="mini-box">
+              <span>Traitement retraits</span>
+              <strong class="amber">Manuel Admin</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="actions-row">
+          <button class="action-tile" onclick="openView('deposit')"><span>💳</span><small>Recharger</small></button>
+          <button class="action-tile" onclick="openView('withdraw')"><span>↗</span><small>Retirer</small></button>
+          <button class="action-tile" onclick="openView('tiers')"><span>👑</span><small>Paliers</small></button>
+          <button class="action-tile" onclick="openView('signals')"><span>⚡</span><small>Signal 19h</small></button>
+        </div>
+
+        <div class="menu-grid">
+          <button class="menu-card" onclick="openView('history')">
+            <div><strong>Historique &amp; Retraits</strong><small>Demandes, montants &amp; statuts</small></div>
+            <span>›</span>
+          </button>
+          <button class="menu-card" onclick="openView('signals')">
+            <div><strong>Code Signal 19h00</strong><small>Copier, coller &amp; valider le gain</small></div>
+            <span>›</span>
+          </button>
+          <button class="menu-card" onclick="openView('team')">
+            <div><strong>Mon Équipe</strong><small>Filleuls N1, N2 &amp; N3</small></div>
+            <span>›</span>
+          </button>
+          <button class="menu-card" onclick="openView('deposit')">
+            <div><strong>Dépôts BEP-20</strong><small>20 $ – 1 000 $ + preuve</small></div>
+            <span>›</span>
+          </button>
+          <button id="admin-menu-card" class="menu-card hidden" onclick="openView('admin')">
+            <div><strong>Console Propriétaire</strong><small>Code 19h, dépôts &amp; retraits</small></div>
+            <span>›</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- SIGNAL 19H -->
+      <section id="view-signals" class="view">
+        <div class="panel ai-glow">
+          <div class="panel-head">
+            <h2>Moteur Signal 19h00</h2>
+            <span class="badge-live" id="signal-countdown">--:--:--</span>
+          </div>
+          <p class="muted" id="signal-meta">En attente de publication du code quotidien.</p>
+
+          <div class="code-box">
+            <div>
+              <small>CODE DU JOUR (À COPIER)</small>
+              <strong id="daily-signal-code">AUCUN CODE</strong>
+            </div>
+            <button type="button" class="btn-ghost" onclick="copySignalCode()">Copier</button>
+          </div>
+
+          <form id="redeem-form" class="stack">
+            <label class="field-label">Coller et confirmer le code du signal</label>
+            <input type="text" id="redeem-code-input" placeholder="Ex: STR-8492" required />
+            <button type="submit" class="btn-cyan">Confirmer &amp; valider le signal</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- PALIERS -->
+      <section id="view-tiers" class="view">
+        <div class="panel">
+          <h2>Paliers STRATOS (USDT BEP-20)</h2>
+          <div class="tier-list">
+            <div class="tier-item"><span>Niveau 1 (20 $ – 69 $)</span><strong>1,60 % / jour</strong></div>
+            <div class="tier-item"><span>Niveau 2 (70 $ – 199 $)</span><strong>2,10 % / jour</strong></div>
+            <div class="tier-item"><span>Niveau 3 (200 $ – 999 $)</span><strong>3,15 % / jour</strong></div>
+            <div class="tier-item highlight"><span>VIP Max (1 000 $)</span><strong>4,00 % / jour</strong></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ÉQUIPE / PARRAINAGE 3 NIVEAUX -->
+      <section id="view-team" class="view">
+        <div class="panel ai-glow">
+          <h2>Mon Équipe &amp; Parrainage</h2>
+          <p class="muted">Partagez votre code ou votre lien pour suivre vos filleuls sur 3 générations.</p>
+
+          <div class="code-box">
+            <div>
+              <small>MON CODE PARRAIN</small>
+              <strong id="my-ref-code">—</strong>
+            </div>
+            <button type="button" class="btn-ghost" onclick="copyRefCode()">Copier code</button>
+          </div>
+
+          <div class="code-box">
+            <div>
+              <small>MON LIEN D'INVITATION</small>
+              <code id="my-ref-link">—</code>
+            </div>
+            <button type="button" class="btn-ghost" onclick="copyRefLink()">Copier lien</button>
+          </div>
+
+          <div class="mini-grid" style="margin-bottom:12px">
+            <div class="mini-box"><span>Génération 1 (N1)</span><strong id="count-l1">0</strong></div>
+            <div class="mini-box"><span>Génération 2 (N2)</span><strong id="count-l2">0</strong></div>
+            <div class="mini-box"><span>Génération 3 (N3)</span><strong id="count-l3">0</strong></div>
+            <div class="mini-box"><span>Total équipe</span><strong class="cyan" id="count-total">0</strong></div>
+          </div>
+
+          <div id="team-list" class="tx-list"></div>
+        </div>
+      </section>
+
+      <!-- DÉPÔT -->
+      <section id="view-deposit" class="view">
+        <div class="panel">
+          <h2>Dépôt USDT (BEP-20)</h2>
+          <p class="muted">Min. 20 $ • Max. 1 000 $. Envoyez uniquement sur BNB Smart Chain.</p>
+          <div class="code-box">
+            <code id="wallet-addr">0x67eabDDC044Ff4e7E1B7c4cc462922e79454bed7</code>
+            <button type="button" class="btn-ghost" onclick="copyWallet()">Copier</button>
+          </div>
+          <form id="deposit-form" class="stack">
+            <input type="number" id="dep-amount" min="20" max="1000" step="0.01" placeholder="Montant (20 - 1000)" required />
+            <input type="text" id="dep-txid" placeholder="Hash TxID (optionnel)" />
+            <input type="file" id="dep-proof" accept="image/*" required />
+            <button type="submit" class="btn-cyan">Envoyer la preuve</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- RETRAIT -->
+      <section id="view-withdraw" class="view">
+        <div class="panel">
+          <h2>Retrait USDT (BEP-20)</h2>
+          <p class="muted">Minimum 4 USDT. Approbation manuelle requise.</p>
+          <form id="withdraw-form" class="stack">
+            <input type="number" id="wd-amount" min="4" step="0.01" placeholder="Montant (min. 4)" required />
+            <input type="text" id="wd-wallet" placeholder="Adresse BEP-20 (0x...)" required />
+            <button type="submit" class="btn-cyan">Demander le retrait</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- HISTORIQUE -->
+      <section id="view-history" class="view">
+        <div class="panel">
+          <h2>Historique des opérations</h2>
+          <div id="tx-list" class="tx-list"></div>
+        </div>
+      </section>
+
+      <!-- ADMIN -->
+      <section id="view-admin" class="view">
+        <div class="panel">
+          <h2>Générateur de Code Signal (19h00)</h2>
+          <form id="gen-code-form" class="stack">
+            <input type="text" id="sig-pair" placeholder="Paire (ex: XAU/USD)" required />
+            <select id="sig-dir">
+              <option value="BUY">BUY / LONG</option>
+              <option value="SELL">SELL / SHORT</option>
+            </select>
+            <button type="submit" class="btn-cyan">Générer &amp; publier le code du jour</button>
+          </form>
+        </div>
+        <div class="panel">
+          <h3>Dépôts en attente</h3>
+          <div id="admin-dep-list" class="tx-list"></div>
+        </div>
+        <div class="panel">
+          <h3>Retraits en attente</h3>
+          <div id="admin-wd-list" class="tx-list"></div>
+        </div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav">
+      <button class="bnav active" data-view="home" onclick="openView('home')"><span>⌂</span><small>Accueil</small></button>
+      <button class="bnav" data-view="tiers" onclick="openView('tiers')"><span>◈</span><small>Paliers</small></button>
+      <button class="bnav" data-view="signals" onclick="openView('signals')"><span>⚡</span><small>Signal 19h</small></button>
+      <button class="bnav" data-view="team" onclick="openView('team')"><span>👥</span><small>Équipe</small></button>
+      <button class="bnav" data-view="history" onclick="openView('history')"><span>☰</span><small>Activité</small></button>
+    </nav>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="app.js"></script>
+</body>
+</html>
+
