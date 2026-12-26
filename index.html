@@ -108,10 +108,57 @@
             <div><strong>Dépôts BEP-20</strong><small>20 $ – 1 000 $ + preuve</small></div>
             <span>›</span>
           </button>
+          <button class="menu-card" onclick="openSupportCommunityView()">
+            <div><strong>💬 Support &amp; Groupe</strong><small>Communauté officielle STRATOS sur SimpleX Chat</small></div>
+            <span>›</span>
+          </button>
           <button id="admin-menu-card" class="menu-card hidden" onclick="openView('admin')">
             <div><strong>Console Propriétaire</strong><small>Code 19h, dépôts &amp; retraits</small></div>
             <span>›</span>
           </button>
+        </div>
+      </section>
+
+      <!-- SUPPORT & COMMUNAUTÉ SIMPLEX CHAT -->
+      <section id="view-support" class="view">
+        <div class="panel ai-glow">
+          <div class="panel-head">
+            <h2>💬 Support &amp; Groupe STRATOS</h2>
+            <button type="button" class="btn-ghost" onclick="openView('home')">Retour</button>
+          </div>
+          <p class="muted">
+            Rejoignez la communauté officielle STRATOS sur SimpleX Chat pour l'assistance, les annonces et le suivi des signaux.
+          </p>
+
+          <div class="code-box">
+            <div>
+              <small>LIEN DU GROUPE SIMPLEX CHAT</small>
+              <code id="simplex-group-link">https://smp12.simplex.im/g#U212y5B5c7R4gndPrPZtE8Ktb1ZWnS2jxaQVIMKqT9U</code>
+            </div>
+            <button type="button" class="btn-ghost" onclick="copySimpleXLink()">Copier</button>
+          </div>
+
+          <div class="stack">
+            <a
+              id="simplex-direct-btn"
+              class="btn-cyan"
+              href="https://smp12.simplex.im/g#U212y5B5c7R4gndPrPZtE8Ktb1ZWnS2jxaQVIMKqT9U"
+              target="_blank"
+              rel="noopener noreferrer"
+              style="display:block;text-align:center;text-decoration:none;"
+            >
+              Rejoindre le groupe SimpleX Chat
+            </a>
+            <a
+              class="btn-ghost"
+              href="https://simplex.chat/downloads/"
+              target="_blank"
+              rel="noopener noreferrer"
+              style="display:block;text-align:center;text-decoration:none;"
+            >
+              Télécharger SimpleX Chat (si non installé)
+            </a>
+          </div>
         </div>
       </section>
 
@@ -260,6 +307,25 @@
 
   <div id="toast" class="toast hidden"></div>
   <script src="app.js"></script>
+  <script>
+    function openSupportCommunityView() {
+      const link = typeof SIMPLEX_CHAT_URL === "string" && SIMPLEX_CHAT_URL.trim()
+        ? SIMPLEX_CHAT_URL.trim()
+        : "https://smp12.simplex.im/g#U212y5B5c7R4gndPrPZtE8Ktb1ZWnS2jxaQVIMKqT9U";
+      const label = document.getElementById("simplex-group-link");
+      const btn = document.getElementById("simplex-direct-btn");
+      if (label) label.textContent = link;
+      if (btn) btn.href = link;
+      openView("support");
+    }
+
+    function copySimpleXLink() {
+      const link = (document.getElementById("simplex-group-link")?.textContent || "").trim();
+      if (!link) return;
+      navigator.clipboard.writeText(link).then(() => {
+        if (typeof toast === "function") toast("Lien SimpleX Chat copié.");
+      });
+    }
+  </script>
 </body>
 </html>
-
