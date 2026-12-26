@@ -52,33 +52,45 @@ function extractReferralCode(raw) {
 const urlRef = new URLSearchParams(window.location.search).get("ref");
 if (urlRef) {
   const inv = document.getElementById("auth-invite");
-  if (inv) inv.value = urlRef.toUpperCase();
+  if (inv) inv.value = urlRef.trim().toUpperCase();
 }
 
 function setAuthMode(mode) {
   authMode = mode;
-  document.getElementById("seg-signup").classList.toggle("active", mode === "signup");
-  document.getElementById("seg-login").classList.toggle("active", mode === "login");
-  document.getElementById("confirm-wrap").classList.toggle("hidden", mode !== "signup");
-  document.getElementById("invite-wrap").classList.toggle("hidden", mode !== "signup");
-  document.getElementById("auth-submit").textContent = mode === "signup" ? "S'inscrire" : "Se connecter";
+  document.getElementById("seg-signup")?.classList.toggle("active", mode === "signup");
+  document.getElementById("seg-login")?.classList.toggle("active", mode === "login");
+  document.getElementById("confirm-wrap")?.classList.toggle("hidden", mode !== "signup");
+  document.getElementById("invite-wrap")?.classList.toggle("hidden", mode !== "signup");
+  const submitBtn = document.getElementById("auth-submit");
+  if (submitBtn) {
+    submitBtn.textContent = mode === "signup" ? "S'inscrire" : "Se connecter";
+  }
 }
 
-document.getElementById("auth-form").addEventListener("submit", async (e) => {
+document.getElementById("auth-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!sb) {
     return toast("Configurez SUPABASE_URL (https://xxxx.supabase.co) et SUPABASE_ANON_KEY dans app.js.");
   }
 
-  const email = document.getElementById("auth-email").value.trim();
-  const password = document.getElementById("auth-password").value;
+  const email = document.getElementById("auth-email")?.value.trim() || "";
+  const password = document.getElementById("auth-password")?.value || "";
+  const submitBtn = document.getElementById("auth-submit");
+  if (submitBtn) submitBtn.disabled = true;
 
   try {
     if (authMode === "signup") {
-      const confirm = document.getElementById("auth-confirm").value;
-      const inviteCode = extractReferralCode(document.getElementById("auth-invite").value);
+      const confirm = document.getElementById("auth-confirm")?.value || "";
+      const inviteCode = extractReferralCode(document.getElementById("auth-invite")?.value || "");
       if (!inviteCode) return toast("Le code d'invitation est obligatoire.");
       if (password !== confirm) return toast("Les mots de passe ne correspondent pas.");
+
+      const { data: validRef, error: refErr } = await sb.rpc("check_referral_code", {
+        p_code: inviteCode
+      });
+      if (refErr || !validRef) {
+        return toast("Code de parrainage invalide ou introuvable.");
+      }
 
       const { error } = await sb.auth.signUp({
         email,
@@ -93,6 +105,8 @@ document.getElementById("auth-form").addEventListener("submit", async (e) => {
     }
   } catch (_err) {
     toast("Failed to fetch : vérifiez l'URL Supabase, la clé publique, le VPN et le réseau.");
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
   }
 });
 
@@ -129,7 +143,7 @@ function copyRefCode() {
 
 function copyRefLink() {
   const link = (document.getElementById("my-ref-link")?.textContent || "").trim();
-  if (!link) return toast("Lien non disponible.");
+  if (!link || link.startsWith("Code personnel")) return toast("Lien non disponible.");
   navigator.clipboard.writeText(link).then(() => toast("Lien d'invitation copié."));
 }
 
@@ -215,6 +229,7 @@ async function fetchTeamRows(userId) {
 }
 
 async function loadTeamNetwork(prof) {
+  if (!currentUser) return;
   const code = (prof?.referral_code || "").trim();
   const link = code
     ? `${window.location.origin}${window.location.pathname}?ref=${encodeURIComponent(code)}`
@@ -256,23 +271,42 @@ async function loadTeamNetwork(prof) {
 }
 
 async function refreshDashboard() {
-  const { data: prof } = await sb
+  if (!sb || !currentUser) return;
+
+  const { data: prof, error: profErr } = await sb
     .from("profiles")
     .select("*")
     .eq("id", currentUser.id)
-    .single();
+    .maybeSingle();
 
-  currentProfile = prof || null;
-  const bal = Number(prof?.balance || 0);
+  if (profErr) {
+    toast("Erreur profil : " + profErr.message);
+  }
+
+  let code = (prof?.referral_code || "").trim();
+  if (!code) {
+    const { data: ensured, error: ensureErr } = await sb.rpc("ensure_my_referral_code");
+    if (!ensureErr && typeof ensured === "string") {
+      code = ensured.trim();
+    }
+  }
+
+  currentProfile = { ...(prof || {}), referral_code: code };
+  const bal = Number(currentProfile?.balance || 0);
   const rate = getRate(bal);
 
-  document.getElementById("user-email-label").textContent = currentUser.email;
-  document.getElementById("total-assets").textContent = `$${bal.toFixed(2)}`;
-  document.getElementById("kpi-portfolio").textContent = `$${bal.toFixed(2)}`;
-  document.getElementById("kpi-daily").textContent = `+$${(bal * rate).toFixed(2)}`;
-  document.getElementById("admin-menu-card")?.classList.toggle("hidden", prof?.role !== "admin");
+  const setText = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val;
+  };
 
-  await loadTeamNetwork(prof);
+  setText("user-email-label", currentUser.email || "");
+  setText("total-assets", `$${bal.toFixed(2)}`);
+  setText("kpi-portfolio", `$${bal.toFixed(2)}`);
+  setText("kpi-daily", `+$${(bal * rate).toFixed(2)}`);
+  document.getElementById("admin-menu-card")?.classList.toggle("hidden", currentProfile?.role !== "admin");
+
+  await loadTeamNetwork(currentProfile);
 
   const today = new Date().toLocaleDateString("en-CA", { timeZone: SIGNAL_TZ });
   const { data: sig } = await sb
@@ -284,8 +318,8 @@ async function refreshDashboard() {
   const win = getSignalWindowState();
   if (sig && win.isOpen) {
     currentSignalCode = sig.code;
-    document.getElementById("daily-signal-code").textContent = sig.code;
-    document.getElementById("signal-meta").textContent = `Paire : ${sig.pair} • Ordre : ${sig.direction} (19h00 - 20h30)`;
+    setText("daily-signal-code", sig.code);
+    setText("signal-meta", `Paire : ${sig.pair} • Ordre : ${sig.direction} (19h00 - 20h30)`);
   } else {
     currentSignalCode = null;
     updateSignalWindowUI();
@@ -297,17 +331,20 @@ async function refreshDashboard() {
     .order("created_at", { ascending: false })
     .limit(25);
 
-  document.getElementById("tx-list").innerHTML = (txs || []).map(t => `
-    <div class="tx-row">
-      <div><strong>${t.type}</strong><br><small style="color:var(--muted)">${new Date(t.created_at).toLocaleString("fr-FR")}</small></div>
-      <div style="text-align:right"><strong>${Number(t.amount) >= 0 ? "+" : ""}$${Number(t.amount).toFixed(2)}</strong><br><small style="color:var(--cyan-bright)">${t.status}</small></div>
-    </div>`).join("") || `<div class="tx-row">Aucune opération.</div>`;
+  const txListEl = document.getElementById("tx-list");
+  if (txListEl) {
+    txListEl.innerHTML = (txs || []).map(t => `
+      <div class="tx-row">
+        <div><strong>${t.type}</strong><br><small style="color:var(--muted)">${new Date(t.created_at).toLocaleString("fr-FR")}</small></div>
+        <div style="text-align:right"><strong>${Number(t.amount) >= 0 ? "+" : ""}$${Number(t.amount).toFixed(2)}</strong><br><small style="color:var(--cyan-bright)">${t.status}</small></div>
+      </div>`).join("") || `<div class="tx-row">Aucune opération.</div>`;
+  }
 
   const { data: wds } = await sb.from("withdrawals").select("*").eq("status", "approved");
   const totalWd = (wds || []).reduce((acc, r) => acc + Number(r.amount || 0), 0);
-  document.getElementById("kpi-withdrawals").textContent = `$${totalWd.toFixed(2)}`;
+  setText("kpi-withdrawals", `$${totalWd.toFixed(2)}`);
 
-  if (prof?.role === "admin") loadAdminQueues();
+  if (currentProfile?.role === "admin") loadAdminQueues();
 }
 
 async function loadAdminQueues() {
@@ -317,11 +354,14 @@ async function loadAdminQueues() {
     .eq("status", "pending")
     .order("created_at", { ascending: false });
 
-  document.getElementById("admin-dep-list").innerHTML = (deps || []).map(d => `
-    <div class="tx-row">
-      <div><strong>$${Number(d.amount).toFixed(2)}</strong><br><small>${d.txid || "Sans TxID"}</small></div>
-      <button class="btn-ghost" onclick="approveDeposit('${d.id}')">Valider</button>
-    </div>`).join("") || `<div class="tx-row">Aucun dépôt en attente.</div>`;
+  const depEl = document.getElementById("admin-dep-list");
+  if (depEl) {
+    depEl.innerHTML = (deps || []).map(d => `
+      <div class="tx-row">
+        <div><strong>$${Number(d.amount).toFixed(2)}</strong><br><small>${d.txid || "Sans TxID"}</small></div>
+        <button class="btn-ghost" onclick="approveDeposit('${d.id}')">Valider</button>
+      </div>`).join("") || `<div class="tx-row">Aucun dépôt en attente.</div>`;
+  }
 
   const { data: wds } = await sb
     .from("withdrawals")
@@ -329,22 +369,25 @@ async function loadAdminQueues() {
     .eq("status", "pending")
     .order("created_at", { ascending: false });
 
-  document.getElementById("admin-wd-list").innerHTML = (wds || []).map(w => `
-    <div class="tx-row">
-      <div><strong>$${Number(w.amount).toFixed(2)}</strong><br><small>${w.wallet_address}</small></div>
-      <div style="display:flex;gap:6px">
-        <button class="btn-ghost" onclick="reviewWd('${w.id}','approved')">OK</button>
-        <button class="btn-ghost" onclick="reviewWd('${w.id}','rejected')">Refuser</button>
-      </div>
-    </div>`).join("") || `<div class="tx-row">Aucun retrait en attente.</div>`;
+  const wdEl = document.getElementById("admin-wd-list");
+  if (wdEl) {
+    wdEl.innerHTML = (wds || []).map(w => `
+      <div class="tx-row">
+        <div><strong>$${Number(w.amount).toFixed(2)}</strong><br><small>${w.wallet_address}</small></div>
+        <div style="display:flex;gap:6px">
+          <button class="btn-ghost" onclick="reviewWd('${w.id}','approved')">OK</button>
+          <button class="btn-ghost" onclick="reviewWd('${w.id}','rejected')">Refuser</button>
+        </div>
+      </div>`).join("") || `<div class="tx-row">Aucun retrait en attente.</div>`;
+  }
 }
 
-document.getElementById("redeem-form").addEventListener("submit", async (e) => {
+document.getElementById("redeem-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!getSignalWindowState().isOpen) {
     return toast("Validation fermée : le signal est actif uniquement de 19h00 à 20h30.");
   }
-  const code = document.getElementById("redeem-code-input").value.trim();
+  const code = document.getElementById("redeem-code-input")?.value.trim() || "";
   const { data, error } = await sb.rpc("redeem_daily_signal_code", { p_code: code });
   if (error) return toast(error.message);
   e.target.reset();
@@ -352,11 +395,11 @@ document.getElementById("redeem-form").addEventListener("submit", async (e) => {
   refreshDashboard();
 });
 
-document.getElementById("deposit-form").addEventListener("submit", async (e) => {
+document.getElementById("deposit-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const amount = parseFloat(document.getElementById("dep-amount").value);
-  const txid = document.getElementById("dep-txid").value.trim() || null;
-  const file = document.getElementById("dep-proof").files[0];
+  const amount = parseFloat(document.getElementById("dep-amount")?.value || "0");
+  const txid = document.getElementById("dep-txid")?.value.trim() || null;
+  const file = document.getElementById("dep-proof")?.files?.[0];
   if (!file) return toast("Ajoutez une preuve.");
   const path = `${currentUser.id}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
   const up = await sb.storage.from("deposit-proofs").upload(path, file);
@@ -374,10 +417,10 @@ document.getElementById("deposit-form").addEventListener("submit", async (e) => 
   openView("home");
 });
 
-document.getElementById("withdraw-form").addEventListener("submit", async (e) => {
+document.getElementById("withdraw-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const amount = parseFloat(document.getElementById("wd-amount").value);
-  const wallet = document.getElementById("wd-wallet").value.trim();
+  const amount = parseFloat(document.getElementById("wd-amount")?.value || "0");
+  const wallet = document.getElementById("wd-wallet")?.value.trim() || "";
   const { error } = await sb.rpc("request_withdrawal", { p_amount: amount, p_wallet: wallet });
   if (error) return toast(error.message);
   e.target.reset();
@@ -386,10 +429,10 @@ document.getElementById("withdraw-form").addEventListener("submit", async (e) =>
   refreshDashboard();
 });
 
-document.getElementById("gen-code-form").addEventListener("submit", async (e) => {
+document.getElementById("gen-code-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const pair = document.getElementById("sig-pair").value.trim();
-  const direction = document.getElementById("sig-dir").value;
+  const pair = document.getElementById("sig-pair")?.value.trim() || "";
+  const direction = document.getElementById("sig-dir")?.value || "";
   const today = new Date().toLocaleDateString("en-CA", { timeZone: SIGNAL_TZ });
   const code = `STR-${Math.floor(1000 + Math.random() * 9000)}`;
   const { error } = await sb
@@ -420,8 +463,8 @@ updateSignalWindowUI();
 if (sb) {
   sb.auth.onAuthStateChange((_ev, session) => {
     currentUser = session?.user || null;
-    document.getElementById("auth-view").classList.toggle("hidden", !!currentUser);
-    document.getElementById("app-view").classList.toggle("hidden", !currentUser);
+    document.getElementById("auth-view")?.classList.toggle("hidden", !!currentUser);
+    document.getElementById("app-view")?.classList.toggle("hidden", !currentUser);
     if (currentUser) refreshDashboard();
   });
 }
