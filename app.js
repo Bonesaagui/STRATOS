@@ -1,13 +1,13 @@
 const SUPABASE_URL = "https://VOTRE-PROJET.supabase.co";
-const SUPABASE_ANON_KEY = "VOTRE_CLE_ANON_PUBLIQUE";
+const SUPABASE_ANON_KEY = "sb_publishable_vyOv_ee_OCKkXrUwQbwgLQ_o0ARlxr5";
 const DEPOSIT_WALLET = "0x67eabDDC044Ff4e7E1B7c4cc462922e79454bed7";
 
 function hasValidSupabaseConfig() {
   return (
     SUPABASE_URL.startsWith("https://") &&
     !SUPABASE_URL.includes("VOTRE-PROJET") &&
-    SUPABASE_ANON_KEY.length > 20 &&
-    !SUPABASE_ANON_KEY.includes("VOTRE_CLE_ANON_PUBLIQUE")
+    SUPABASE_ANON_KEY.startsWith("sb_publishable_") &&
+    SUPABASE_ANON_KEY.length > 25
   );
 }
 
@@ -64,7 +64,7 @@ function setAuthMode(mode) {
 document.getElementById("auth-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!sb) {
-    return toast("Configurez SUPABASE_URL et SUPABASE_ANON_KEY dans app.js.");
+    return toast("Configurez SUPABASE_URL (https://xxxx.supabase.co) et SUPABASE_ANON_KEY dans app.js.");
   }
 
   const email = document.getElementById("auth-email").value.trim();
@@ -89,7 +89,7 @@ document.getElementById("auth-form").addEventListener("submit", async (e) => {
       if (error) return toast(error.message);
     }
   } catch (_err) {
-    toast("Failed to fetch : vérifiez l'URL Supabase, la clé anon, le VPN et le réseau.");
+    toast("Failed to fetch : vérifiez l'URL Supabase, la clé publique, le VPN et le réseau.");
   }
 });
 
@@ -288,4 +288,3 @@ if (sb) {
     if (currentUser) refreshDashboard();
   });
 }
-
