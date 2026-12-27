@@ -120,11 +120,11 @@
             <span>›</span>
           </button>
           <button class="menu-card" onclick="openReferralBonusView()">
-            <div><strong>🎁 Bonus de parrainage</strong><small>7 % N1 • 2 % N2 • 1 % N3 &amp; historique</small></div>
+            <div><strong>🎁 Bonus de parrainage</strong><small>7 % N1 • 2 % N2 • 1 % N3 (1re recharge)</small></div>
             <span>›</span>
           </button>
           <button id="admin-menu-card" class="menu-card hidden" onclick="openView('admin')">
-            <div><strong>Console Propriétaire</strong><small>Code 19h, dépôts &amp; retraits</small></div>
+            <div><strong>Console Propriétaire</strong><small>Membres, Code 19h, dépôts &amp; retraits</small></div>
             <span>›</span>
           </button>
         </div>
@@ -251,7 +251,7 @@
             <h2>🎁 Bonus de parrainage</h2>
             <button type="button" class="btn-ghost" onclick="openView('home')">Retour</button>
           </div>
-          <p class="muted">Cumul de vos commissions sur 3 générations.</p>
+          <p class="muted">Bonus versés une seule fois par filleul lors de sa 1re recharge approuvée.</p>
 
           <div class="mini-grid" style="margin-bottom:12px">
             <div class="mini-box"><span>Total bonus</span><strong class="emerald" id="ref-bonus-total">$0.00</strong></div>
@@ -268,7 +268,7 @@
       <section id="view-deposit" class="view">
         <div class="panel">
           <h2>Dépôt USDT (BEP-20)</h2>
-          <p class="muted">Min. 20 $ • Max. 1 000 $. Envoyez uniquement sur BNB Smart Chain.</p>
+          <p class="muted">Min. 20 $ • Max. 1 000 $. Envoyez uniquement sur BNB Smart Chain. Un seul envoi par rechargement.</p>
           <div class="code-box">
             <code id="wallet-addr">0x67eabDDC044Ff4e7E1B7c4cc462922e79454bed7</code>
             <button type="button" class="btn-ghost" onclick="copyWallet()">Copier</button>
@@ -277,7 +277,7 @@
             <input type="number" id="dep-amount" min="20" max="1000" step="0.01" placeholder="Montant (20 - 1000)" required />
             <input type="text" id="dep-txid" placeholder="Hash TxID (optionnel)" />
             <input type="file" id="dep-proof" accept="image/*" required />
-            <button type="submit" class="btn-cyan">Envoyer la preuve</button>
+            <button type="submit" id="dep-submit-btn" class="btn-cyan">Envoyer la preuve</button>
           </form>
         </div>
 
@@ -323,6 +323,39 @@
 
       <!-- ADMIN -->
       <section id="view-admin" class="view">
+        <div class="panel" id="admin-members-card">
+          <div class="panel-head">
+            <h2>Vue d'ensemble des membres</h2>
+            <button type="button" class="btn-ghost" onclick="loadAdminMembersOverview()">Actualiser</button>
+          </div>
+          <input
+            type="search"
+            id="admin-member-search"
+            placeholder="Filtrer par e-mail, code parrain ou #..."
+            oninput="renderAdminMembersOverview()"
+            style="width:100%;margin-bottom:10px;"
+          />
+          <div id="admin-members-list" class="tx-list"></div>
+
+          <div id="admin-member-drawer" class="panel hidden" style="margin-top:12px;border-left:4px solid #06b6d4;">
+            <div class="panel-head">
+              <strong id="drawer-member-title">Fiche membre</strong>
+              <button type="button" class="btn-ghost" onclick="closeMemberDrawer()">Fermer</button>
+            </div>
+            <p class="muted" id="drawer-member-meta" style="margin:4px 0 10px;"></p>
+            <div class="stack">
+              <label class="field-label">Nouveau solde exact (USDT)</label>
+              <input type="number" id="drawer-new-balance" step="0.01" min="0" placeholder="Ex: 45.00" />
+              <input type="text" id="drawer-balance-reason" placeholder="Motif (ex: Régularisation recharge)" />
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn-cyan" onclick="saveMemberBalance()">Enregistrer le solde</button>
+                <button type="button" class="btn-ghost" id="drawer-status-btn" onclick="toggleDrawerMemberStatus()">Suspendre</button>
+                <button type="button" class="btn-ghost" onclick="resetDrawerMemberPassword()">Réinitialiser MDP</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div class="panel">
           <h2>Générateur de Code Signal (19h00)</h2>
           <form id="gen-code-form" class="stack">
