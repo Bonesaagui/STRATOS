@@ -25,19 +25,19 @@
 
       <form id="auth-form">
         <div class="field">
-          <label>ADRESSE MAIL</label>
+          <label for="auth-email">ADRESSE MAIL</label>
           <input type="email" id="auth-email" placeholder="votre@email.com" required />
         </div>
         <div class="field">
-          <label>MOT DE PASSE</label>
+          <label for="auth-password">MOT DE PASSE</label>
           <input type="password" id="auth-password" placeholder="••••••••" minlength="6" required />
         </div>
         <div class="field" id="confirm-wrap">
-          <label>CONFIRMER MOT DE PASSE</label>
-          <input type="password" id="auth-confirm" placeholder="••••••••" minlength="6" />
+          <label for="auth-confirm">CONFIRMER MOT DE PASSE</label>
+          <input type="password" id="auth-confirm" placeholder="••••••••" minlength="6" required />
         </div>
         <div class="field" id="invite-wrap">
-          <label>CODE D'INVITATION (OBLIGATOIRE)</label>
+          <label for="auth-invite">CODE D'INVITATION (OBLIGATOIRE)</label>
           <input type="text" id="auth-invite" placeholder="Ex: STR-A1B2C3 ou lien complet" />
         </div>
         <button type="submit" id="auth-submit" class="btn-cyan">S'inscrire</button>
@@ -92,38 +92,38 @@
         </div>
 
         <div class="actions-row">
-          <button class="action-tile" onclick="openView('deposit')"><span>💳</span><small>Recharger</small></button>
-          <button class="action-tile" onclick="openView('withdraw')"><span>↗</span><small>Retirer</small></button>
-          <button class="action-tile" onclick="openView('tiers')"><span>👑</span><small>Paliers</small></button>
-          <button class="action-tile" onclick="openView('signals')"><span>⚡</span><small>Signal 19h</small></button>
+          <button type="button" class="action-tile" onclick="openView('deposit')"><span>💳</span><small>Recharger</small></button>
+          <button type="button" class="action-tile" onclick="openView('withdraw')"><span>↗</span><small>Retirer</small></button>
+          <button type="button" class="action-tile" onclick="openView('tiers')"><span>👑</span><small>Paliers</small></button>
+          <button type="button" class="action-tile" onclick="openView('signals')"><span>⚡</span><small>Signal 19h</small></button>
         </div>
 
         <div class="menu-grid">
-          <button class="menu-card" onclick="openView('history')">
+          <button type="button" class="menu-card" onclick="openView('history')">
             <div><strong>Historique &amp; Retraits</strong><small>Demandes, montants &amp; statuts</small></div>
             <span>›</span>
           </button>
-          <button class="menu-card" onclick="openView('signals')">
+          <button type="button" class="menu-card" onclick="openView('signals')">
             <div><strong>Code Signal 19h00</strong><small>Copier, coller &amp; valider le gain</small></div>
             <span>›</span>
           </button>
-          <button class="menu-card" onclick="openView('team')">
+          <button type="button" class="menu-card" onclick="openView('team')">
             <div><strong>Mon Équipe</strong><small>Filleuls N1, N2 &amp; N3</small></div>
             <span>›</span>
           </button>
-          <button class="menu-card" onclick="openView('deposit')">
+          <button type="button" class="menu-card" onclick="openView('deposit')">
             <div><strong>Dépôts BEP-20</strong><small>20 $ – 1 000 $ + preuve</small></div>
             <span>›</span>
           </button>
-          <button class="menu-card" onclick="openSupportCommunityView()">
+          <button type="button" class="menu-card" onclick="openSupportCommunityView()">
             <div><strong>💬 Support &amp; Groupe</strong><small>Communauté officielle STRATOS sur SimpleX Chat</small></div>
             <span>›</span>
           </button>
-          <button class="menu-card" onclick="openReferralBonusView()">
+          <button type="button" class="menu-card" onclick="openReferralBonusView()">
             <div><strong>🎁 Bonus de parrainage</strong><small>7 % N1 • 2 % N2 • 1 % N3 (1re recharge)</small></div>
             <span>›</span>
           </button>
-          <button id="admin-menu-card" class="menu-card hidden" onclick="openView('admin')">
+          <button type="button" id="admin-menu-card" class="menu-card hidden" onclick="openView('admin')">
             <div><strong>Console Propriétaire</strong><small>Membres, Code 19h, dépôts &amp; retraits</small></div>
             <span>›</span>
           </button>
@@ -191,7 +191,7 @@
           </div>
 
           <form id="redeem-form" class="stack">
-            <label class="field-label">Coller et confirmer le code du signal</label>
+            <label class="field-label" for="redeem-code-input">Coller et confirmer le code du signal</label>
             <input type="text" id="redeem-code-input" placeholder="Ex: STR-8492" required />
             <button type="submit" class="btn-cyan">Confirmer &amp; valider le signal</button>
           </form>
@@ -344,7 +344,7 @@
             </div>
             <p class="muted" id="drawer-member-meta" style="margin:4px 0 10px;"></p>
             <div class="stack">
-              <label class="field-label">Nouveau solde exact (USDT)</label>
+              <label class="field-label" for="drawer-new-balance">Nouveau solde exact (USDT)</label>
               <input type="number" id="drawer-new-balance" step="0.01" min="0" placeholder="Ex: 45.00" />
               <input type="text" id="drawer-balance-reason" placeholder="Motif (ex: Régularisation recharge)" />
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -379,11 +379,11 @@
     </main>
 
     <nav class="bottom-nav">
-      <button class="bnav active" data-view="home" onclick="openView('home')"><span>⌂</span><small>Accueil</small></button>
-      <button class="bnav" data-view="tiers" onclick="openView('tiers')"><span>◈</span><small>Paliers</small></button>
-      <button class="bnav" data-view="signals" onclick="openView('signals')"><span>⚡</span><small>Signal 19h</small></button>
-      <button class="bnav" data-view="team" onclick="openView('team')"><span>👥</span><small>Équipe</small></button>
-      <button class="bnav" data-view="history" onclick="openView('history')"><span>☰</span><small>Activité</small></button>
+      <button type="button" class="bnav active" data-view="home" onclick="openView('home')"><span>⌂</span><small>Accueil</small></button>
+      <button type="button" class="bnav" data-view="tiers" onclick="openView('tiers')"><span>◈</span><small>Paliers</small></button>
+      <button type="button" class="bnav" data-view="signals" onclick="openView('signals')"><span>⚡</span><small>Signal 19h</small></button>
+      <button type="button" class="bnav" data-view="team" onclick="openView('team')"><span>👥</span><small>Équipe</small></button>
+      <button type="button" class="bnav" data-view="history" onclick="openView('history')"><span>☰</span><small>Activité</small></button>
     </nav>
   </div>
 
