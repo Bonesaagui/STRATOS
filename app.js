@@ -8,9 +8,6 @@ const REFERRAL_BONUS_RATES = { 1: 0.07, 2: 0.02, 3: 0.01 };
 // Mode strict : lecture seule sur public.users
 const ENABLE_LEGACY_TABLES = false;
 
-// Délai d'approbation : 1 minute
-const AUTO_APPROVE_DELAY_MS = 60 * 1000;
-
 // Durée du message "En cas de problème, contactez le service client." : 10 secondes
 const SUPPORT_NOTICE_DURATION_MS = 10 * 1000;
 
@@ -32,8 +29,9 @@ let currentProfile = null;
 let currentSignalCode = null;
 let historyFilter = "all";
 let allTransactionsCache = [];
+let serverDepositsCache = [];
 let isSubmittingDeposit = false;
-let depositTimerInterval = null;
+let realtimeChannel = null;
 let supportNoticeTimeout = null;
 
 function toast(msg, durationMs = 3400) {
@@ -52,55 +50,26 @@ function formatStatusLabel(status) {
     case "approved":
       return "Dépôt approuvé";
     case "rejected":
+    case "cancelled":
       return "Refusé";
     default:
       return "En cours de traitement";
   }
 }
 
-function getDepositsStorageKey() {
-  return currentUser ? `stratos_deposits_${currentUser.id}` : null;
-}
+async function fetchServerDeposits() {
+  if (!sb || !currentUser) return [];
+  const { data, error } = await sb
+    .from("deposits")
+    .select("id, amount, txid, proof_name, status, balance_credited, created_at, approved_at")
+    .order("created_at", { ascending: false });
 
-function loadLocalDeposits() {
-  const key = getDepositsStorageKey();
-  if (!key) return [];
-  try {
-    const raw = localStorage.getItem(key);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (_) {
+  if (error) {
+    console.log("Erreur lecture deposits :", error.message);
     return [];
   }
-}
-
-function saveLocalDeposits(items) {
-  const key = getDepositsStorageKey();
-  if (!key) return;
-  try {
-    localStorage.setItem(key, JSON.stringify(items));
-  } catch (_) {}
-}
-
-function syncDepositsLifecycle() {
-  const items = loadLocalDeposits();
-  if (!items.length) return { items: [], newlyApproved: 0 };
-
-  const now = Date.now();
-  let changed = false;
-  let newlyApproved = 0;
-
-  const updated = items.map((item) => {
-    if (item.status === "pending" && now >= Number(item.approveAt || 0)) {
-      changed = true;
-      newlyApproved += 1;
-      return { ...item, status: "approved", approvedAt: now };
-    }
-    return item;
-  });
-
-  if (changed) saveLocalDeposits(updated);
-  return { items: updated, newlyApproved };
+  serverDepositsCache = Array.isArray(data) ? data : [];
+  return serverDepositsCache;
 }
 
 function renderPendingDepositBanner(deposits = []) {
@@ -145,22 +114,20 @@ function renderDepositHistorySection(deposits = []) {
     return;
   }
 
-  const now = Date.now();
   listEl.innerHTML = deposits
     .map((d) => {
-      const isPending = d.status === "pending";
-      const remainingSec = isPending
-        ? Math.max(0, Math.ceil((Number(d.approveAt || now) - now) / 1000))
-        : 0;
+      const isPending = (d.status || "").toLowerCase() === "pending";
       const statusText = isPending
-        ? `${formatStatusLabel("pending")} (${remainingSec}s)`
-        : "Statut : Approuvé";
+        ? "Attente validation serveur (~1 min)"
+        : d.balance_credited
+          ? "Crédité sur le solde"
+          : "Statut serveur";
 
       return `
         <div class="tx-row">
           <div>
             <strong>Dépôt $${Number(d.amount || 0).toFixed(2)}</strong><br>
-            <small style="color:var(--muted)">${d.fileName || "Preuve jointe"} • ${new Date(d.createdAt).toLocaleString("fr-FR")}</small>
+            <small style="color:var(--muted)">${d.proof_name || "Preuve jointe"} • ${new Date(d.created_at).toLocaleString("fr-FR")}</small>
           </div>
           <div style="text-align:right">
             <strong style="color:${isPending ? "var(--muted)" : "var(--cyan-bright)"}">${formatStatusLabel(d.status)}</strong><br>
@@ -249,6 +216,10 @@ document.getElementById("auth-form")?.addEventListener("submit", async (e) => {
 });
 
 async function signOutUser() {
+  if (realtimeChannel && sb) {
+    sb.removeChannel(realtimeChannel);
+    realtimeChannel = null;
+  }
   if (sb) await sb.auth.signOut();
 }
 
@@ -444,7 +415,7 @@ function renderTransactionsList() {
 
   const filtered = (allTransactionsCache || []).filter((t) => {
     const type = (t.type || "").toLowerCase();
-    if (historyFilter === "deposits") return type.includes("deposit") || type.includes("recharge");
+    if (historyFilter === "deposits") return type.includes("deposit") || type.includes("recharge") || type.includes("dépôt");
     if (historyFilter === "signals") return type.includes("signal") || type.includes("gain");
     if (historyFilter === "withdrawals") return type.includes("withdraw") || type.includes("retrait");
     return true;
@@ -459,17 +430,13 @@ function renderTransactionsList() {
     : `<div class="tx-row">Aucune opération.</div>`;
 }
 
-function refreshDepositUI() {
-  const { items, newlyApproved } = syncDepositsLifecycle();
+function refreshDepositUI(deposits = serverDepositsCache) {
+  const items = Array.isArray(deposits) ? deposits : [];
   renderPendingDepositBanner(items);
   renderDepositHistorySection(items);
 
+  // Source de vérité unique : public.users côté serveur (zéro addition locale)
   const dbBalance = Number(currentProfile?.balance || 0);
-  const approvedSimulated = items
-    .filter((d) => d.status === "approved")
-    .reduce((sum, d) => sum + Number(d.amount || 0), 0);
-
-    const displayBal = dbBalance + approvedSimulated;
   const dbDailyGains = Number(currentProfile?.daily_gains || 0);
 
   const setText = (id, val) => {
@@ -477,22 +444,40 @@ function refreshDepositUI() {
     if (el) el.textContent = val;
   };
 
-  setText("total-assets", `$${displayBal.toFixed(2)}`);
-  setText("kpi-portfolio", `$${displayBal.toFixed(2)}`);
+  setText("total-assets", `$${dbBalance.toFixed(2)}`);
+  setText("kpi-portfolio", `$${dbBalance.toFixed(2)}`);
   setText("kpi-daily", `+$${dbDailyGains.toFixed(2)}`);
-
 
   allTransactionsCache = items.map((d) => ({
     type: d.status === "approved" ? "Dépôt approuvé" : "Recharge (en cours de traitement)",
     amount: Number(d.amount || 0),
-    created_at: d.createdAt,
+    created_at: d.created_at,
     status: d.status
   }));
   renderTransactionsList();
+}
 
-  if (newlyApproved > 0) {
-    toast("Dépôt approuvé.");
-  }
+function subscribeStratosRealtime() {
+  if (!sb || !currentUser || realtimeChannel) return;
+
+  realtimeChannel = sb
+    .channel(`stratos_sync_${currentUser.id}`)
+    .on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "deposits" },
+      async () => {
+        const deposits = await fetchServerDeposits();
+        refreshDepositUI(deposits);
+      }
+    )
+    .on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "users" },
+      async () => {
+        await refreshDashboard();
+      }
+    )
+    .subscribe();
 }
 
 async function refreshDashboard() {
@@ -526,7 +511,8 @@ async function refreshDashboard() {
   await loadTeamNetwork(currentProfile);
   updateSignalWindowUI();
   updateWithdrawWindowUI();
-  refreshDepositUI();
+  const deposits = await fetchServerDeposits();
+  refreshDepositUI(deposits);
 }
 
 function showTemporarySupportNotice(form) {
@@ -551,9 +537,9 @@ function showTemporarySupportNotice(form) {
   }, SUPPORT_NOTICE_DURATION_MS);
 }
 
-document.getElementById("deposit-form")?.addEventListener("submit", (e) => {
+document.getElementById("deposit-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (!currentUser) return toast("Connectez-vous d'abord.");
+  if (!sb || !currentUser) return toast("Connectez-vous d'abord.");
   if (isSubmittingDeposit) return toast("Envoi déjà en cours…");
 
   const amount = parseFloat(document.getElementById("dep-amount")?.value || "0");
@@ -568,29 +554,31 @@ document.getElementById("deposit-form")?.addEventListener("submit", (e) => {
   const submitBtn = document.getElementById("dep-submit-btn") || form.querySelector("button[type='submit']");
   if (submitBtn) submitBtn.disabled = true;
 
-  const now = Date.now();
-  const newEntry = {
-    id: `dep_${now}`,
-    amount,
-    txid,
-    fileName: file.name,
-    status: "pending",
-    createdAt: now,
-    approveAt: now + AUTO_APPROVE_DELAY_MS
-  };
+  try {
+    const { data: depositId, error } = await sb.rpc("create_pending_deposit", {
+      p_amount: amount,
+      p_txid: txid,
+      p_proof_name: file.name
+    });
 
-  const currentList = loadLocalDeposits();
-  saveLocalDeposits([newEntry, ...currentList]);
+    if (error) {
+      return toast("Erreur dépôt : " + error.message);
+    }
 
-  form.reset();
-  form.classList.add("hidden");
+    form.reset();
+    form.classList.add("hidden");
 
-  showTemporarySupportNotice(form);
-  toast("En cas de problème, contactez le service client.", SUPPORT_NOTICE_DURATION_MS);
-  refreshDepositUI();
+    showTemporarySupportNotice(form);
+    toast(`Recharge #${depositId} envoyée. Approbation auto sous ~1 min.`, SUPPORT_NOTICE_DURATION_MS);
 
-  isSubmittingDeposit = false;
-  if (submitBtn) submitBtn.disabled = false;
+    const deposits = await fetchServerDeposits();
+    refreshDepositUI(deposits);
+  } catch (_err) {
+    toast("Erreur réseau lors de l'envoi du dépôt.");
+  } finally {
+    isSubmittingDeposit = false;
+    if (submitBtn) submitBtn.disabled = false;
+  }
 });
 
 function showDepositFormAgain() {
@@ -649,15 +637,17 @@ setInterval(() => {
 updateSignalWindowUI();
 updateWithdrawWindowUI();
 
-depositTimerInterval = setInterval(() => {
-  if (currentUser) refreshDepositUI();
-}, 1000);
-
 if (sb) {
   sb.auth.onAuthStateChange((_ev, session) => {
     currentUser = session?.user || null;
     document.getElementById("auth-view")?.classList.toggle("hidden", !!currentUser);
     document.getElementById("app-view")?.classList.toggle("hidden", !currentUser);
-    if (currentUser) refreshDashboard();
+    if (currentUser) {
+      refreshDashboard();
+      subscribeStratosRealtime();
+    } else if (realtimeChannel) {
+      sb.removeChannel(realtimeChannel);
+      realtimeChannel = null;
+    }
   });
 }
