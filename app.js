@@ -469,8 +469,8 @@ function refreshDepositUI() {
     .filter((d) => d.status === "approved")
     .reduce((sum, d) => sum + Number(d.amount || 0), 0);
 
-  const displayBal = dbBalance + approvedSimulated;
-  const rate = getRate(displayBal);
+    const displayBal = dbBalance + approvedSimulated;
+  const dbDailyGains = Number(currentProfile?.daily_gains || 0);
 
   const setText = (id, val) => {
     const el = document.getElementById(id);
@@ -479,7 +479,8 @@ function refreshDepositUI() {
 
   setText("total-assets", `$${displayBal.toFixed(2)}`);
   setText("kpi-portfolio", `$${displayBal.toFixed(2)}`);
-  setText("kpi-daily", `+$${(displayBal * rate).toFixed(2)}`);
+  setText("kpi-daily", `+$${dbDailyGains.toFixed(2)}`);
+
 
   allTransactionsCache = items.map((d) => ({
     type: d.status === "approved" ? "Dépôt approuvé" : "Recharge (en cours de traitement)",
