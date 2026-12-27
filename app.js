@@ -5,8 +5,14 @@ const SIMPLEX_CHAT_URL = "https://smp12.simplex.im/g#U212y5B5c7R4gndPrPZtE8Ktb1Z
 const SIGNAL_TZ = "Africa/Porto-Novo";
 const REFERRAL_BONUS_RATES = { 1: 0.07, 2: 0.02, 3: 0.01 };
 
-// Mode strict : lecture seule sur public.users (aucune écriture/RPC legacy tant qu'elles ne sont pas recréées)
+// Mode strict : lecture seule sur public.users
 const ENABLE_LEGACY_TABLES = false;
+
+// Délai d'approbation : 1 minute
+const AUTO_APPROVE_DELAY_MS = 60 * 1000;
+
+// Durée du message "En cas de problème, contactez le service client." : 10 secondes
+const SUPPORT_NOTICE_DURATION_MS = 10 * 1000;
 
 function hasValidSupabaseConfig() {
   return (
@@ -24,37 +30,77 @@ let authMode = "signup";
 let currentUser = null;
 let currentProfile = null;
 let currentSignalCode = null;
-let adminMembersCache = [];
-let selectedMember = null;
 let historyFilter = "all";
 let allTransactionsCache = [];
-
-// Verrous anti-double-clic
 let isSubmittingDeposit = false;
-let isSubmittingWithdraw = false;
-const approvingDeposits = new Set();
-const reviewingWithdrawals = new Set();
+let depositTimerInterval = null;
+let supportNoticeTimeout = null;
 
-function toast(msg) {
+function toast(msg, durationMs = 3400) {
   const el = document.getElementById("toast");
   if (!el) return;
   el.textContent = msg;
   el.classList.remove("hidden");
   clearTimeout(window.__t);
-  window.__t = setTimeout(() => el.classList.add("hidden"), 3400);
+  window.__t = setTimeout(() => el.classList.add("hidden"), durationMs);
 }
 
 function formatStatusLabel(status) {
   switch ((status || "").toLowerCase()) {
     case "pending":
-      return "En attente";
+      return "En cours de traitement";
     case "approved":
-      return "Approuvé";
+      return "Dépôt approuvé";
     case "rejected":
       return "Refusé";
     default:
-      return "En attente";
+      return "En cours de traitement";
   }
+}
+
+function getDepositsStorageKey() {
+  return currentUser ? `stratos_deposits_${currentUser.id}` : null;
+}
+
+function loadLocalDeposits() {
+  const key = getDepositsStorageKey();
+  if (!key) return [];
+  try {
+    const raw = localStorage.getItem(key);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function saveLocalDeposits(items) {
+  const key = getDepositsStorageKey();
+  if (!key) return;
+  try {
+    localStorage.setItem(key, JSON.stringify(items));
+  } catch (_) {}
+}
+
+function syncDepositsLifecycle() {
+  const items = loadLocalDeposits();
+  if (!items.length) return { items: [], newlyApproved: 0 };
+
+  const now = Date.now();
+  let changed = false;
+  let newlyApproved = 0;
+
+  const updated = items.map((item) => {
+    if (item.status === "pending" && now >= Number(item.approveAt || 0)) {
+      changed = true;
+      newlyApproved += 1;
+      return { ...item, status: "approved", approvedAt: now };
+    }
+    return item;
+  });
+
+  if (changed) saveLocalDeposits(updated);
+  return { items: updated, newlyApproved };
 }
 
 function renderPendingDepositBanner(deposits = []) {
@@ -71,8 +117,59 @@ function renderPendingDepositBanner(deposits = []) {
   }
 
   const totalPending = pending.reduce((sum, d) => sum + Number(d.amount || 0), 0);
-  text.textContent = `${pending.length} dépôt(s) ($${totalPending.toFixed(2)} USDT) — Statut : ${formatStatusLabel("pending")}.`;
+  text.textContent = `${pending.length} dépôt(s) ($${totalPending.toFixed(2)} USDT) — ${formatStatusLabel("pending")}.`;
   banner.classList.remove("hidden");
+}
+
+function renderDepositHistorySection(deposits = []) {
+  const container =
+    document.getElementById("deposit-history-list") ||
+    document.getElementById("recharge-history-list");
+
+  const anchor = container || Array.from(document.querySelectorAll("*")).find(
+    (el) => el.children.length === 0 && /historique de mes recharges/i.test(el.textContent || "")
+  )?.parentElement;
+
+  if (!anchor) return;
+
+  let listEl = container;
+  if (!listEl) {
+    listEl = document.createElement("div");
+    listEl.id = "deposit-history-list";
+    listEl.style.marginTop = "10px";
+    anchor.appendChild(listEl);
+  }
+
+  if (!deposits.length) {
+    listEl.innerHTML = `<div class="tx-row">Aucune recharge enregistrée.</div>`;
+    return;
+  }
+
+  const now = Date.now();
+  listEl.innerHTML = deposits
+    .map((d) => {
+      const isPending = d.status === "pending";
+      const remainingSec = isPending
+        ? Math.max(0, Math.ceil((Number(d.approveAt || now) - now) / 1000))
+        : 0;
+      const statusText = isPending
+        ? `${formatStatusLabel("pending")} (${remainingSec}s)`
+        : "Statut : Approuvé";
+
+      return `
+        <div class="tx-row">
+          <div>
+            <strong>Dépôt $${Number(d.amount || 0).toFixed(2)}</strong><br>
+            <small style="color:var(--muted)">${d.fileName || "Preuve jointe"} • ${new Date(d.createdAt).toLocaleString("fr-FR")}</small>
+          </div>
+          <div style="text-align:right">
+            <strong style="color:${isPending ? "var(--muted)" : "var(--cyan-bright)"}">${formatStatusLabel(d.status)}</strong><br>
+            <small style="color:var(--muted)">${statusText}</small>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
 }
 
 function getRate(balance) {
@@ -133,7 +230,10 @@ document.getElementById("auth-form")?.addEventListener("submit", async (e) => {
       const { error } = await sb.auth.signUp({
         email,
         password,
-        options: { data: meta }
+        options: {
+          data: meta,
+          emailRedirectTo: window.location.origin
+        }
       });
       if (error) return toast(error.message);
       toast("Compte créé. Vérifiez votre boîte mail ou connectez-vous.");
@@ -156,9 +256,9 @@ function openView(name) {
   document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
   document.getElementById(`view-${name}`)?.classList.add("active");
   document.querySelectorAll(".bnav").forEach(b => b.classList.toggle("active", b.dataset.view === name));
-  if (name === "admin" && currentProfile?.role === "admin" && ENABLE_LEGACY_TABLES) {
-    loadAdminQueues();
-  }
+  refreshDepositUI();
+  updateWithdrawWindowUI();
+  updateSignalWindowUI();
 }
 
 function openSimpleXCommunity() {
@@ -228,6 +328,35 @@ function getSignalWindowState() {
   };
 }
 
+function getWithdrawWindowState() {
+  const START_SEC = 11 * 3600;
+  const END_SEC = 16 * 3600;
+  const DAY_SEC = 24 * 3600;
+  const { totalSec } = getSignalClockParts();
+
+  if (totalSec >= START_SEC && totalSec <= END_SEC) {
+    return {
+      status: "open",
+      isOpen: true,
+      remainingSec: END_SEC - totalSec,
+      label: "OUVERT (11h00 - 16h00)"
+    };
+  }
+
+  const remainingSec = totalSec < START_SEC
+    ? START_SEC - totalSec
+    : (DAY_SEC - totalSec) + START_SEC;
+
+  return {
+    status: totalSec < START_SEC ? "before" : "closed",
+    isOpen: false,
+    remainingSec,
+    label: totalSec < START_SEC
+      ? "FERMÉ (ouvre à 11h00)"
+      : "FERMÉ (retraits demain 11h00)"
+  };
+}
+
 function formatDuration(sec) {
   const h = String(Math.floor(sec / 3600)).padStart(2, "0");
   const m = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
@@ -255,6 +384,22 @@ function updateSignalWindowUI() {
     if (redeemInput) redeemInput.disabled = false;
     if (codeEl) codeEl.textContent = currentSignalCode || "EN ATTENTE";
   }
+}
+
+function updateWithdrawWindowUI() {
+  const win = getWithdrawWindowState();
+  const cdEl = document.getElementById("withdraw-countdown");
+  const metaEl = document.getElementById("withdraw-meta");
+  const submitBtn = document.querySelector("#withdraw-form button[type='submit']");
+  const amountInput = document.getElementById("wd-amount");
+  const walletInput = document.getElementById("wd-wallet");
+
+  if (cdEl) cdEl.textContent = formatDuration(win.remainingSec);
+  if (metaEl) metaEl.textContent = `${win.label} • Fenêtre stricte 11h00 à 16h00 (WAT).`;
+
+  if (submitBtn) submitBtn.disabled = !win.isOpen;
+  if (amountInput) amountInput.disabled = !win.isOpen;
+  if (walletInput) walletInput.disabled = !win.isOpen;
 }
 
 async function loadTeamNetwork(prof) {
@@ -314,10 +459,44 @@ function renderTransactionsList() {
     : `<div class="tx-row">Aucune opération.</div>`;
 }
 
+function refreshDepositUI() {
+  const { items, newlyApproved } = syncDepositsLifecycle();
+  renderPendingDepositBanner(items);
+  renderDepositHistorySection(items);
+
+  const dbBalance = Number(currentProfile?.balance || 0);
+  const approvedSimulated = items
+    .filter((d) => d.status === "approved")
+    .reduce((sum, d) => sum + Number(d.amount || 0), 0);
+
+  const displayBal = dbBalance + approvedSimulated;
+  const rate = getRate(displayBal);
+
+  const setText = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val;
+  };
+
+  setText("total-assets", `$${displayBal.toFixed(2)}`);
+  setText("kpi-portfolio", `$${displayBal.toFixed(2)}`);
+  setText("kpi-daily", `+$${(displayBal * rate).toFixed(2)}`);
+
+  allTransactionsCache = items.map((d) => ({
+    type: d.status === "approved" ? "Dépôt approuvé" : "Recharge (en cours de traitement)",
+    amount: Number(d.amount || 0),
+    created_at: d.createdAt,
+    status: d.status
+  }));
+  renderTransactionsList();
+
+  if (newlyApproved > 0) {
+    toast("Dépôt approuvé.");
+  }
+}
+
 async function refreshDashboard() {
   if (!sb || !currentUser) return;
 
-  // Lecture stricte de la ligne du membre dans public.users (RLS SELECT uniquement)
   const { data: userRow, error: userErr } = await sb
     .from("users")
     .select("*")
@@ -334,43 +513,105 @@ async function refreshDashboard() {
     toast("Votre compte est suspendu. Contactez l'administrateur.");
   }
 
-  const bal = Number(currentProfile?.balance || 0);
-  const rate = getRate(bal);
-
   const setText = (id, val) => {
     const el = document.getElementById(id);
     if (el) el.textContent = val;
   };
 
   setText("user-email-label", currentProfile?.email || currentUser.email || "");
-  setText("total-assets", `$${bal.toFixed(2)}`);
-  setText("kpi-portfolio", `$${bal.toFixed(2)}`);
-  setText("kpi-daily", `+$${(bal * rate).toFixed(2)}`);
   setText("kpi-withdrawals", "$0.00");
   document.getElementById("admin-menu-card")?.classList.toggle("hidden", currentProfile?.role !== "admin");
 
   await loadTeamNetwork(currentProfile);
-  renderPendingDepositBanner([]);
   updateSignalWindowUI();
-
-  allTransactionsCache = [];
-  renderTransactionsList();
+  updateWithdrawWindowUI();
+  refreshDepositUI();
 }
 
-// Actions désactivées côté membre pour respecter le verrouillage total (contact admin)
-document.getElementById("redeem-form")?.addEventListener("submit", (e) => {
-  e.preventDefault();
-  toast("Validation gérée par l'administrateur. Contactez le support.");
-});
+function showTemporarySupportNotice(form) {
+  let notice = document.getElementById("deposit-submitted-notice");
+  if (!notice) {
+    notice = document.createElement("div");
+    notice.id = "deposit-submitted-notice";
+    notice.className = "tx-row";
+    notice.style.marginBottom = "10px";
+    form.parentElement?.insertBefore(notice, form);
+  }
+  notice.innerHTML = `
+    <div>
+      <strong>En cas de problème, contactez le service client.</strong>
+    </div>
+  `;
+  notice.classList.remove("hidden");
+
+  clearTimeout(supportNoticeTimeout);
+  supportNoticeTimeout = setTimeout(() => {
+    notice?.classList.add("hidden");
+  }, SUPPORT_NOTICE_DURATION_MS);
+}
 
 document.getElementById("deposit-form")?.addEventListener("submit", (e) => {
   e.preventDefault();
-  toast("Dépôts gérés par l'administrateur. Contactez le support.");
+  if (!currentUser) return toast("Connectez-vous d'abord.");
+  if (isSubmittingDeposit) return toast("Envoi déjà en cours…");
+
+  const amount = parseFloat(document.getElementById("dep-amount")?.value || "0");
+  const txid = (document.getElementById("dep-txid")?.value || "").trim();
+  const file = document.getElementById("dep-proof")?.files?.[0];
+
+  if (!amount || amount <= 0) return toast("Indiquez un montant valide.");
+  if (!file) return toast("Ajoutez une preuve.");
+
+  isSubmittingDeposit = true;
+  const form = e.target;
+  const submitBtn = document.getElementById("dep-submit-btn") || form.querySelector("button[type='submit']");
+  if (submitBtn) submitBtn.disabled = true;
+
+  const now = Date.now();
+  const newEntry = {
+    id: `dep_${now}`,
+    amount,
+    txid,
+    fileName: file.name,
+    status: "pending",
+    createdAt: now,
+    approveAt: now + AUTO_APPROVE_DELAY_MS
+  };
+
+  const currentList = loadLocalDeposits();
+  saveLocalDeposits([newEntry, ...currentList]);
+
+  form.reset();
+  form.classList.add("hidden");
+
+  showTemporarySupportNotice(form);
+  toast("En cas de problème, contactez le service client.", SUPPORT_NOTICE_DURATION_MS);
+  refreshDepositUI();
+
+  isSubmittingDeposit = false;
+  if (submitBtn) submitBtn.disabled = false;
+});
+
+function showDepositFormAgain() {
+  const form = document.getElementById("deposit-form");
+  const notice = document.getElementById("deposit-submitted-notice");
+  if (form) form.classList.remove("hidden");
+  if (notice) notice.classList.add("hidden");
+}
+
+// Actions désactivées côté membre pour respecter le verrouillage total
+document.getElementById("redeem-form")?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  toast("Validation gérée par l'administrateur.");
 });
 
 document.getElementById("withdraw-form")?.addEventListener("submit", (e) => {
   e.preventDefault();
-  toast("Retraits gérés par l'administrateur. Contactez le support.");
+  const win = getWithdrawWindowState();
+  if (!win.isOpen) {
+    return toast(`Retraits fermés : ${win.label.toLowerCase()}.`);
+  }
+  toast("Retraits gérés par l'administrateur.");
 });
 
 document.getElementById("gen-code-form")?.addEventListener("submit", (e) => {
@@ -386,7 +627,7 @@ function openReferralBonusView() {
   if (listEl) listEl.innerHTML = `<div class="tx-row">Aucun bonus enregistré pour le moment.</div>`;
 }
 
-// Fonctions admin conservées en garde-fou si ENABLE_LEGACY_TABLES est activé plus tard
+// Garde-fous admin
 async function loadAdminQueues() {}
 async function loadAdminMembersOverview() {}
 function renderAdminMembersOverview() {}
@@ -400,8 +641,16 @@ async function promptResetPassword() {}
 async function approveDeposit() {}
 async function reviewWd() {}
 
-setInterval(updateSignalWindowUI, 1000);
+setInterval(() => {
+  updateSignalWindowUI();
+  updateWithdrawWindowUI();
+}, 1000);
 updateSignalWindowUI();
+updateWithdrawWindowUI();
+
+depositTimerInterval = setInterval(() => {
+  if (currentUser) refreshDepositUI();
+}, 1000);
 
 if (sb) {
   sb.auth.onAuthStateChange((_ev, session) => {
