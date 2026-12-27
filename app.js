@@ -5,23 +5,23 @@ const SIMPLEX_CHAT_URL = "https://smp12.simplex.im/g#U212y5B5c7R4gndPrPZtE8Ktb1Z
 const SIGNAL_TZ = "Africa/Porto-Novo";
 const REFERRAL_BONUS_RATES = { 1: 0.07, 2: 0.02, 3: 0.01 };
 
-// Mode strict : lecture seule sur public.users
 const ENABLE_LEGACY_TABLES = false;
-
-// Durée du message "En cas de problème, contactez le service client." : 10 secondes
 const SUPPORT_NOTICE_DURATION_MS = 10 * 1000;
 
 function hasValidSupabaseConfig() {
   return (
+    typeof SUPABASE_URL === "string" &&
     SUPABASE_URL.startsWith("https://") &&
     !SUPABASE_URL.includes("VOTRE-PROJET") &&
+    typeof SUPABASE_ANON_KEY === "string" &&
     SUPABASE_ANON_KEY.length > 20
   );
 }
 
-const sb = hasValidSupabaseConfig()
-  ? window.supabase.createClient(SUPABASE_URL.trim(), SUPABASE_ANON_KEY.trim())
-  : null;
+const sb =
+  hasValidSupabaseConfig() && window.supabase && typeof window.supabase.createClient === "function"
+    ? window.supabase.createClient(SUPABASE_URL.trim(), SUPABASE_ANON_KEY.trim())
+    : null;
 
 let authMode = "signup";
 let currentUser = null;
@@ -77,9 +77,7 @@ function renderPendingDepositBanner(deposits = []) {
   const text = document.getElementById("pending-deposit-text");
   if (!banner || !text) return;
 
-  const pending = (deposits || []).filter(
-    (d) => (d.status || "").toLowerCase() === "pending"
-  );
+  const pending = (deposits || []).filter((d) => (d.status || "").toLowerCase() === "pending");
   if (!pending.length) {
     banner.classList.add("hidden");
     return;
@@ -95,9 +93,11 @@ function renderDepositHistorySection(deposits = []) {
     document.getElementById("deposit-history-list") ||
     document.getElementById("recharge-history-list");
 
-  const anchor = container || Array.from(document.querySelectorAll("*")).find(
-    (el) => el.children.length === 0 && /historique de mes recharges/i.test(el.textContent || "")
-  )?.parentElement;
+  const anchor =
+    container ||
+    Array.from(document.querySelectorAll("*")).find(
+      (el) => el.children.length === 0 && /historique de mes recharges/i.test(el.textContent || "")
+    )?.parentElement;
 
   if (!anchor) return;
 
@@ -165,24 +165,50 @@ if (urlRef) {
 }
 
 function setAuthMode(mode) {
-  authMode = mode;
-  document.getElementById("seg-signup")?.classList.toggle("active", mode === "signup");
-  document.getElementById("seg-login")?.classList.toggle("active", mode === "login");
-  document.getElementById("confirm-wrap")?.classList.toggle("hidden", mode !== "signup");
-  document.getElementById("invite-wrap")?.classList.toggle("hidden", mode !== "signup");
+  authMode = mode === "login" ? "login" : "signup";
+  const isSignup = authMode === "signup";
+
+  document.getElementById("seg-signup")?.classList.toggle("active", isSignup);
+  document.getElementById("seg-login")?.classList.toggle("active", !isSignup);
+
+  const confirmWrap = document.getElementById("confirm-wrap");
+  const inviteWrap = document.getElementById("invite-wrap");
+  const confirmInput = document.getElementById("auth-confirm");
+
+  confirmWrap?.classList.toggle("hidden", !isSignup);
+  inviteWrap?.classList.toggle("hidden", !isSignup);
+  if (confirmInput) {
+    confirmInput.required = isSignup;
+    if (!isSignup) confirmInput.value = "";
+  }
+
   const submitBtn = document.getElementById("auth-submit");
   if (submitBtn) {
-    submitBtn.textContent = mode === "signup" ? "S'inscrire" : "Se connecter";
+    submitBtn.textContent = isSignup ? "S'inscrire" : "Se connecter";
   }
 }
+
+document.getElementById("seg-signup")?.addEventListener("click", (e) => {
+  e.preventDefault();
+  setAuthMode("signup");
+});
+
+document.getElementById("seg-login")?.addEventListener("click", (e) => {
+  e.preventDefault();
+  setAuthMode("login");
+});
+
+document.addEventListener("DOMContentLoaded", () => {
+  setAuthMode(authMode);
+});
 
 document.getElementById("auth-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!sb) {
-    return toast("Configurez SUPABASE_URL et SUPABASE_ANON_KEY dans app.js.");
+    return toast("Supabase non initialisé : vérifiez la config et le SDK.");
   }
 
-  const email = document.getElementById("auth-email")?.value.trim() || "";
+  const email = (document.getElementById("auth-email")?.value || "").trim().toLowerCase();
   const password = document.getElementById("auth-password")?.value || "";
   const submitBtn = document.getElementById("auth-submit");
   if (submitBtn) submitBtn.disabled = true;
@@ -191,10 +217,11 @@ document.getElementById("auth-form")?.addEventListener("submit", async (e) => {
     if (authMode === "signup") {
       const confirm = document.getElementById("auth-confirm")?.value || "";
       const inviteCode = extractReferralCode(document.getElementById("auth-invite")?.value || "");
+      if (!email || !password) return toast("Renseignez email et mot de passe.");
       if (password !== confirm) return toast("Les mots de passe ne correspondent pas.");
 
       const meta = inviteCode ? { referred_by: inviteCode, referral_code_used: inviteCode } : {};
-      const { error } = await sb.auth.signUp({
+      const { data, error } = await sb.auth.signUp({
         email,
         password,
         options: {
@@ -202,14 +229,24 @@ document.getElementById("auth-form")?.addEventListener("submit", async (e) => {
           emailRedirectTo: window.location.origin
         }
       });
-      if (error) return toast(error.message);
-      toast("Compte créé. Vérifiez votre boîte mail ou connectez-vous.");
+      if (error) return toast("Inscription : " + error.message, 5000);
+      if (data?.session) {
+        toast("Compte créé et connecté.");
+      } else {
+        toast("Compte créé. Si aucun mail n'arrive, désactivez 'Confirm email' dans Supabase Auth.", 6000);
+      }
     } else {
       const { error } = await sb.auth.signInWithPassword({ email, password });
-      if (error) return toast(error.message);
+      if (error) {
+        const msg = /email not confirmed/i.test(error.message)
+          ? "Email non confirmé : désactivez 'Confirm email' dans Supabase Auth."
+          : "Connexion : " + error.message;
+        return toast(msg, 6000);
+      }
+      toast("Connexion réussie.");
     }
   } catch (_err) {
-    toast("Erreur réseau : vérifiez l'URL Supabase, la clé publique et la connexion.");
+    toast("Erreur réseau : vérifiez l'URL Supabase, la clé publique et la connexion.", 5000);
   } finally {
     if (submitBtn) submitBtn.disabled = false;
   }
@@ -224,9 +261,9 @@ async function signOutUser() {
 }
 
 function openView(name) {
-  document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
+  document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
   document.getElementById(`view-${name}`)?.classList.add("active");
-  document.querySelectorAll(".bnav").forEach(b => b.classList.toggle("active", b.dataset.view === name));
+  document.querySelectorAll(".bnav").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
   refreshDepositUI();
   updateWithdrawWindowUI();
   updateSignalWindowUI();
@@ -268,7 +305,7 @@ function getSignalClockParts() {
     hour12: false
   }).formatToParts(new Date());
 
-  const get = (type) => Number(parts.find(p => p.type === type)?.value || 0);
+  const get = (type) => Number(parts.find((p) => p.type === type)?.value || 0);
   return {
     hour: get("hour"),
     minute: get("minute"),
@@ -287,9 +324,7 @@ function getSignalWindowState() {
     return { status: "open", isOpen: true, remainingSec: END_SEC - totalSec, label: "OUVERT (19h00 - 20h30)" };
   }
 
-  const remainingSec = totalSec < START_SEC
-    ? START_SEC - totalSec
-    : (DAY_SEC - totalSec) + START_SEC;
+  const remainingSec = totalSec < START_SEC ? START_SEC - totalSec : DAY_SEC - totalSec + START_SEC;
 
   return {
     status: totalSec < START_SEC ? "before" : "closed",
@@ -314,17 +349,13 @@ function getWithdrawWindowState() {
     };
   }
 
-  const remainingSec = totalSec < START_SEC
-    ? START_SEC - totalSec
-    : (DAY_SEC - totalSec) + START_SEC;
+  const remainingSec = totalSec < START_SEC ? START_SEC - totalSec : DAY_SEC - totalSec + START_SEC;
 
   return {
     status: totalSec < START_SEC ? "before" : "closed",
     isOpen: false,
     remainingSec,
-    label: totalSec < START_SEC
-      ? "FERMÉ (ouvre à 11h00)"
-      : "FERMÉ (retraits demain 11h00)"
+    label: totalSec < START_SEC ? "FERMÉ (ouvre à 11h00)" : "FERMÉ (retraits demain 11h00)"
   };
 }
 
@@ -422,11 +453,15 @@ function renderTransactionsList() {
   });
 
   txListEl.innerHTML = filtered.length
-    ? filtered.map(t => `
+    ? filtered
+        .map(
+          (t) => `
       <div class="tx-row">
         <div><strong>${t.type}</strong><br><small style="color:var(--muted)">${new Date(t.created_at).toLocaleString("fr-FR")}</small></div>
         <div style="text-align:right"><strong>${Number(t.amount) >= 0 ? "+" : ""}$${Number(t.amount).toFixed(2)}</strong><br><small style="color:var(--cyan-bright)">${formatStatusLabel(t.status)}</small></div>
-      </div>`).join("")
+      </div>`
+        )
+        .join("")
     : `<div class="tx-row">Aucune opération.</div>`;
 }
 
@@ -435,7 +470,6 @@ function refreshDepositUI(deposits = serverDepositsCache) {
   renderPendingDepositBanner(items);
   renderDepositHistorySection(items);
 
-  // Source de vérité unique : public.users côté serveur (zéro addition locale)
   const dbBalance = Number(currentProfile?.balance || 0);
   const dbDailyGains = Number(currentProfile?.daily_gains || 0);
 
@@ -462,21 +496,13 @@ function subscribeStratosRealtime() {
 
   realtimeChannel = sb
     .channel(`stratos_sync_${currentUser.id}`)
-    .on(
-      "postgres_changes",
-      { event: "*", schema: "public", table: "deposits" },
-      async () => {
-        const deposits = await fetchServerDeposits();
-        refreshDepositUI(deposits);
-      }
-    )
-    .on(
-      "postgres_changes",
-      { event: "*", schema: "public", table: "users" },
-      async () => {
-        await refreshDashboard();
-      }
-    )
+    .on("postgres_changes", { event: "*", schema: "public", table: "deposits" }, async () => {
+      const deposits = await fetchServerDeposits();
+      refreshDepositUI(deposits);
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "users" }, async () => {
+      await refreshDashboard();
+    })
     .subscribe();
 }
 
@@ -524,11 +550,7 @@ function showTemporarySupportNotice(form) {
     notice.style.marginBottom = "10px";
     form.parentElement?.insertBefore(notice, form);
   }
-  notice.innerHTML = `
-    <div>
-      <strong>En cas de problème, contactez le service client.</strong>
-    </div>
-  `;
+  notice.innerHTML = `<div><strong>En cas de problème, contactez le service client.</strong></div>`;
   notice.classList.remove("hidden");
 
   clearTimeout(supportNoticeTimeout);
@@ -561,9 +583,7 @@ document.getElementById("deposit-form")?.addEventListener("submit", async (e) =>
       p_proof_name: file.name
     });
 
-    if (error) {
-      return toast("Erreur dépôt : " + error.message);
-    }
+    if (error) return toast("Erreur dépôt : " + error.message);
 
     form.reset();
     form.classList.add("hidden");
@@ -588,7 +608,6 @@ function showDepositFormAgain() {
   if (notice) notice.classList.add("hidden");
 }
 
-// Actions désactivées côté membre pour respecter le verrouillage total
 document.getElementById("redeem-form")?.addEventListener("submit", (e) => {
   e.preventDefault();
   toast("Validation gérée par l'administrateur.");
@@ -597,9 +616,7 @@ document.getElementById("redeem-form")?.addEventListener("submit", (e) => {
 document.getElementById("withdraw-form")?.addEventListener("submit", (e) => {
   e.preventDefault();
   const win = getWithdrawWindowState();
-  if (!win.isOpen) {
-    return toast(`Retraits fermés : ${win.label.toLowerCase()}.`);
-  }
+  if (!win.isOpen) return toast(`Retraits fermés : ${win.label.toLowerCase()}.`);
   toast("Retraits gérés par l'administrateur.");
 });
 
@@ -616,7 +633,6 @@ function openReferralBonusView() {
   if (listEl) listEl.innerHTML = `<div class="tx-row">Aucun bonus enregistré pour le moment.</div>`;
 }
 
-// Garde-fous admin
 async function loadAdminQueues() {}
 async function loadAdminMembersOverview() {}
 function renderAdminMembersOverview() {}
@@ -637,17 +653,20 @@ setInterval(() => {
 updateSignalWindowUI();
 updateWithdrawWindowUI();
 
+function applyAuthSession(session) {
+  currentUser = session?.user || null;
+  document.getElementById("auth-view")?.classList.toggle("hidden", !!currentUser);
+  document.getElementById("app-view")?.classList.toggle("hidden", !currentUser);
+  if (currentUser) {
+    refreshDashboard();
+    subscribeStratosRealtime();
+  } else if (realtimeChannel && sb) {
+    sb.removeChannel(realtimeChannel);
+    realtimeChannel = null;
+  }
+}
+
 if (sb) {
-  sb.auth.onAuthStateChange((_ev, session) => {
-    currentUser = session?.user || null;
-    document.getElementById("auth-view")?.classList.toggle("hidden", !!currentUser);
-    document.getElementById("app-view")?.classList.toggle("hidden", !currentUser);
-    if (currentUser) {
-      refreshDashboard();
-      subscribeStratosRealtime();
-    } else if (realtimeChannel) {
-      sb.removeChannel(realtimeChannel);
-      realtimeChannel = null;
-    }
-  });
+  sb.auth.getSession().then(({ data }) => applyAuthSession(data?.session || null));
+  sb.auth.onAuthStateChange((_ev, session) => applyAuthSession(session));
 }
