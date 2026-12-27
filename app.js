@@ -3,6 +3,7 @@ const SUPABASE_ANON_KEY = "sb_publishable_vyOv_ee_OCKkXrUwQbwgLQ_o0ARlxr5";
 const DEPOSIT_WALLET = "0x67eabDDC044Ff4e7E1B7c4cc462922e79454bed7";
 const SIMPLEX_CHAT_URL = "https://smp12.simplex.im/g#U212y5B5c7R4gndPrPZtE8Ktb1ZWnS2jxaQVIMKqT9U";
 const SIGNAL_TZ = "Africa/Porto-Novo";
+const REFERRAL_BONUS_RATES = { 1: 0.07, 2: 0.02, 3: 0.01 };
 
 function hasValidSupabaseConfig() {
   return (
@@ -20,6 +21,16 @@ let authMode = "signup";
 let currentUser = null;
 let currentProfile = null;
 let currentSignalCode = null;
+let adminMembersCache = [];
+let selectedMember = null;
+let historyFilter = "all";
+let allTransactionsCache = [];
+
+// Verrous anti-double-clic
+let isSubmittingDeposit = false;
+let isSubmittingWithdraw = false;
+const approvingDeposits = new Set();
+const reviewingWithdrawals = new Set();
 
 function toast(msg) {
   const el = document.getElementById("toast");
@@ -149,6 +160,9 @@ function openView(name) {
   document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
   document.getElementById(`view-${name}`)?.classList.add("active");
   document.querySelectorAll(".bnav").forEach(b => b.classList.toggle("active", b.dataset.view === name));
+  if (name === "admin" && currentProfile?.role === "admin") {
+    loadAdminQueues();
+  }
 }
 
 function openSimpleXCommunity() {
@@ -188,11 +202,12 @@ function getSignalClockParts() {
   }).formatToParts(new Date());
 
   const get = (type) => Number(parts.find(p => p.type === type)?.value || 0);
-  const hour = get("hour");
-  const minute = get("minute");
-  const second = get("second");
-  const totalSec = hour * 3600 + minute * 60 + second;
-  return { hour, minute, second, totalSec };
+  return {
+    hour: get("hour"),
+    minute: get("minute"),
+    second: get("second"),
+    totalSec: get("hour") * 3600 + get("minute") * 60 + get("second")
+  };
 }
 
 function getSignalWindowState() {
@@ -202,8 +217,7 @@ function getSignalWindowState() {
   const { totalSec } = getSignalClockParts();
 
   if (totalSec >= START_SEC && totalSec <= END_SEC) {
-    const remainingSec = END_SEC - totalSec;
-    return { status: "open", isOpen: true, remainingSec, label: "OUVERT (19h00 - 20h30)" };
+    return { status: "open", isOpen: true, remainingSec: END_SEC - totalSec, label: "OUVERT (19h00 - 20h30)" };
   }
 
   const remainingSec = totalSec < START_SEC
@@ -249,13 +263,9 @@ function updateSignalWindowUI() {
 
 async function fetchTeamRows(userId) {
   const rpcPrimary = await sb.rpc("get_my_team", { target_user: userId });
-  if (!rpcPrimary.error && Array.isArray(rpcPrimary.data)) {
-    return rpcPrimary.data;
-  }
+  if (!rpcPrimary.error && Array.isArray(rpcPrimary.data)) return rpcPrimary.data;
   const rpcFallback = await sb.rpc("get_team_network");
-  if (!rpcFallback.error && Array.isArray(rpcFallback.data)) {
-    return rpcFallback.data;
-  }
+  if (!rpcFallback.error && Array.isArray(rpcFallback.data)) return rpcFallback.data;
   return [];
 }
 
@@ -313,6 +323,35 @@ async function refreshUserDepositsBanner() {
   renderPendingDepositBanner(myDeps || []);
 }
 
+function setHistoryFilter(filter) {
+  historyFilter = filter || "all";
+  document.querySelectorAll("[data-tx-filter]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.txFilter === historyFilter);
+  });
+  renderTransactionsList();
+}
+
+function renderTransactionsList() {
+  const txListEl = document.getElementById("tx-list");
+  if (!txListEl) return;
+
+  const filtered = (allTransactionsCache || []).filter((t) => {
+    const type = (t.type || "").toLowerCase();
+    if (historyFilter === "deposits") return type.includes("deposit") || type.includes("recharge");
+    if (historyFilter === "signals") return type.includes("signal") || type.includes("gain");
+    if (historyFilter === "withdrawals") return type.includes("withdraw") || type.includes("retrait");
+    return true;
+  });
+
+  txListEl.innerHTML = filtered.length
+    ? filtered.map(t => `
+      <div class="tx-row">
+        <div><strong>${t.type}</strong><br><small style="color:var(--muted)">${new Date(t.created_at).toLocaleString("fr-FR")}</small></div>
+        <div style="text-align:right"><strong>${Number(t.amount) >= 0 ? "+" : ""}$${Number(t.amount).toFixed(2)}</strong><br><small style="color:var(--cyan-bright)">${formatStatusLabel(t.status)}</small></div>
+      </div>`).join("")
+    : `<div class="tx-row">Aucune opération.</div>`;
+}
+
 async function refreshDashboard() {
   if (!sb || !currentUser) return;
 
@@ -322,19 +361,20 @@ async function refreshDashboard() {
     .eq("id", currentUser.id)
     .maybeSingle();
 
-  if (profErr) {
-    toast("Erreur profil : " + profErr.message);
-  }
+  if (profErr) toast("Erreur profil : " + profErr.message);
 
   let code = (prof?.referral_code || "").trim();
   if (!code) {
     const { data: ensured, error: ensureErr } = await sb.rpc("ensure_my_referral_code");
-    if (!ensureErr && typeof ensured === "string") {
-      code = ensured.trim();
-    }
+    if (!ensureErr && typeof ensured === "string") code = ensured.trim();
   }
 
   currentProfile = { ...(prof || {}), referral_code: code };
+
+  if (currentProfile?.status === "suspended") {
+    toast("Votre compte est suspendu. Contactez l'administrateur.");
+  }
+
   const bal = Number(currentProfile?.balance || 0);
   const rate = getRate(bal);
 
@@ -373,22 +413,158 @@ async function refreshDashboard() {
     .from("transactions")
     .select("*")
     .order("created_at", { ascending: false })
-    .limit(25);
+    .limit(50);
 
-  const txListEl = document.getElementById("tx-list");
-  if (txListEl) {
-    txListEl.innerHTML = (txs || []).map(t => `
-      <div class="tx-row">
-        <div><strong>${t.type}</strong><br><small style="color:var(--muted)">${new Date(t.created_at).toLocaleString("fr-FR")}</small></div>
-        <div style="text-align:right"><strong>${Number(t.amount) >= 0 ? "+" : ""}$${Number(t.amount).toFixed(2)}</strong><br><small style="color:var(--cyan-bright)">${formatStatusLabel(t.status)}</small></div>
-      </div>`).join("") || `<div class="tx-row">Aucune opération.</div>`;
-  }
+  allTransactionsCache = txs || [];
+  renderTransactionsList();
 
   const { data: wds } = await sb.from("withdrawals").select("*").eq("status", "approved");
   const totalWd = (wds || []).reduce((acc, r) => acc + Number(r.amount || 0), 0);
   setText("kpi-withdrawals", `$${totalWd.toFixed(2)}`);
 
-  if (currentProfile?.role === "admin") loadAdminQueues();
+  if (currentProfile?.role === "admin") {
+    await loadAdminQueues();
+  }
+}
+
+async function loadAdminMembersOverview() {
+  if (!sb) return;
+  const box = document.getElementById("admin-members-list");
+  if (!box) return;
+
+  const { data, error } = await sb
+    .from("v_admin_members_overview")
+    .select("*")
+    .order("member_no", { ascending: true });
+
+  if (error) {
+    box.innerHTML = `<div class="tx-row">Erreur vue membres : ${error.message}</div>`;
+    return;
+  }
+
+  adminMembersCache = data || [];
+  renderAdminMembersOverview();
+}
+
+function renderAdminMembersOverview() {
+  const box = document.getElementById("admin-members-list");
+  if (!box) return;
+
+  const q = (document.getElementById("admin-member-search")?.value || "").trim().toLowerCase();
+  const rows = (adminMembersCache || []).filter((m) => {
+    if (!q) return true;
+    return (
+      String(m.member_no || "").includes(q) ||
+      (m.email || "").toLowerCase().includes(q) ||
+      (m.referral_code || "").toLowerCase().includes(q) ||
+      (m.sponsor_email || "").toLowerCase().includes(q)
+    );
+  });
+
+  box.innerHTML = rows.length
+    ? rows.map((m) => `
+      <div class="tx-row">
+        <div>
+          <strong>#${m.member_no ?? "?"} • ${m.email || "Membre"}</strong>
+          <span class="badge-live">${m.status || "active"}</span><br>
+          <small style="color:var(--muted)">
+            Solde: $${Number(m.balance || 0).toFixed(2)} •
+            Pending: ${m.pending_deposits_count || 0} ($${Number(m.pending_deposits_amount || 0).toFixed(2)}) •
+            Signal: $${Number(m.signal_gains_amount || 0).toFixed(2)} •
+            Bonus: $${Number(m.referral_bonus_received || 0).toFixed(2)}
+          </small>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn-ghost" type="button" onclick="openMemberDrawer('${m.id}')">Gérer</button>
+          <button class="btn-ghost" type="button" onclick="toggleMemberStatus('${m.id}', '${(m.status || "active") === "active" ? "suspended" : "active"}')">
+            ${(m.status || "active") === "active" ? "Suspendre" : "Réactiver"}
+          </button>
+        </div>
+      </div>`).join("")
+    : `<div class="tx-row">Aucun membre trouvé.</div>`;
+}
+
+function openMemberDrawer(userId) {
+  const m = (adminMembersCache || []).find(item => item.id === userId);
+  if (!m) return;
+  selectedMember = m;
+
+  const drawer = document.getElementById("admin-member-drawer");
+  if (!drawer) return;
+
+  document.getElementById("drawer-member-title").textContent = `#${m.member_no ?? "?"} • ${m.email}`;
+  document.getElementById("drawer-member-meta").textContent =
+    `Parrain: ${m.sponsor_email || "Aucun"} • Code: ${m.referral_code || "—"} • Dépôts validés: $${Number(m.approved_deposits_amount || 0).toFixed(2)} • Retraits validés: $${Number(m.approved_withdrawals_amount || 0).toFixed(2)}`;
+  document.getElementById("drawer-new-balance").value = Number(m.balance || 0).toFixed(2);
+  document.getElementById("drawer-balance-reason").value = "";
+
+  const statusBtn = document.getElementById("drawer-status-btn");
+  if (statusBtn) {
+    statusBtn.textContent = (m.status || "active") === "active" ? "Suspendre" : "Réactiver";
+  }
+
+  drawer.classList.remove("hidden");
+}
+
+function closeMemberDrawer() {
+  selectedMember = null;
+  document.getElementById("admin-member-drawer")?.classList.add("hidden");
+}
+
+async function saveMemberBalance() {
+  if (!selectedMember) return;
+  const val = parseFloat(document.getElementById("drawer-new-balance")?.value || "");
+  const reason = (document.getElementById("drawer-balance-reason")?.value || "Ajustement admin").trim();
+  if (Number.isNaN(val) || val < 0) return toast("Solde invalide.");
+
+  const { error } = await sb.rpc("admin_adjust_balance", {
+    p_user_id: selectedMember.id,
+    p_new_balance: val,
+    p_reason: reason
+  });
+  if (error) return toast(error.message);
+  toast("Solde mis à jour et tracé.");
+  await loadAdminMembersOverview();
+  openMemberDrawer(selectedMember.id);
+}
+
+async function toggleDrawerMemberStatus() {
+  if (!selectedMember) return;
+  const nextStatus = (selectedMember.status || "active") === "active" ? "suspended" : "active";
+  await toggleMemberStatus(selectedMember.id, nextStatus);
+  openMemberDrawer(selectedMember.id);
+}
+
+async function resetDrawerMemberPassword() {
+  if (!selectedMember) return;
+  await promptResetPassword(selectedMember.id, selectedMember.email);
+}
+
+async function toggleMemberStatus(userId, nextStatus) {
+  const { error } = await sb.rpc("admin_set_user_status", {
+    p_user_id: userId,
+    p_status: nextStatus
+  });
+  if (error) return toast(error.message);
+  toast(`Membre passé en ${nextStatus}.`);
+  await loadAdminMembersOverview();
+}
+
+async function promptResetPassword(userId, email) {
+  const newPassword = window.prompt(`Nouveau mot de passe pour ${email} (min. 6 caractères) :`);
+  if (!newPassword) return;
+  const { data: { session } } = await sb.auth.getSession();
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/admin-reset-password`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${session?.access_token || ""}`
+    },
+    body: JSON.stringify({ userId, newPassword })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) return toast(json.error || "Échec réinitialisation MDP.");
+  toast(`Mot de passe mis à jour pour ${email}.`);
 }
 
 async function loadAdminQueues() {
@@ -403,7 +579,7 @@ async function loadAdminQueues() {
     depEl.innerHTML = (deps || []).map(d => `
       <div class="tx-row">
         <div><strong>$${Number(d.amount).toFixed(2)}</strong><br><small>${d.txid || "Sans TxID"} • ${formatStatusLabel(d.status)}</small></div>
-        <button class="btn-ghost" onclick="approveDeposit('${d.id}')">Valider</button>
+        <button class="btn-ghost" type="button" onclick="approveDeposit('${d.id}')">Valider</button>
       </div>`).join("") || `<div class="tx-row">Aucun dépôt en attente.</div>`;
   }
 
@@ -419,11 +595,13 @@ async function loadAdminQueues() {
       <div class="tx-row">
         <div><strong>$${Number(w.amount).toFixed(2)}</strong><br><small>${w.wallet_address} • ${formatStatusLabel(w.status)}</small></div>
         <div style="display:flex;gap:6px">
-          <button class="btn-ghost" onclick="reviewWd('${w.id}','approved')">OK</button>
-          <button class="btn-ghost" onclick="reviewWd('${w.id}','rejected')">Refuser</button>
+          <button class="btn-ghost" type="button" onclick="reviewWd('${w.id}','approved')">OK</button>
+          <button class="btn-ghost" type="button" onclick="reviewWd('${w.id}','rejected')">Refuser</button>
         </div>
       </div>`).join("") || `<div class="tx-row">Aucun retrait en attente.</div>`;
   }
+
+  await loadAdminMembersOverview();
 }
 
 document.getElementById("redeem-form")?.addEventListener("submit", async (e) => {
@@ -441,37 +619,77 @@ document.getElementById("redeem-form")?.addEventListener("submit", async (e) => 
 
 document.getElementById("deposit-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (isSubmittingDeposit) {
+    return toast("Rechargement déjà en cours…");
+  }
+
+  const submitBtn = document.getElementById("dep-submit-btn") || e.target.querySelector("button[type='submit']");
   const amount = parseFloat(document.getElementById("dep-amount")?.value || "0");
   const txid = document.getElementById("dep-txid")?.value.trim() || null;
   const file = document.getElementById("dep-proof")?.files?.[0];
   if (!file) return toast("Ajoutez une preuve.");
-  const path = `${currentUser.id}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-  const up = await sb.storage.from("deposit-proofs").upload(path, file);
-  if (up.error) return toast(up.error.message);
-  const ins = await sb.from("deposits").insert({
-    user_id: currentUser.id,
-    amount,
-    txid,
-    proof_path: path,
-    status: "pending"
-  });
-  if (ins.error) return toast(ins.error.message);
-  e.target.reset();
-  toast("Preuve envoyée pour validation.");
-  await refreshUserDepositsBanner();
-  openView("home");
+
+  isSubmittingDeposit = true;
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Envoi en cours…";
+  }
+
+  try {
+    const path = `${currentUser.id}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+    const up = await sb.storage.from("deposit-proofs").upload(path, file);
+    if (up.error) return toast(up.error.message);
+
+    const ins = await sb.from("deposits").insert({
+      user_id: currentUser.id,
+      amount,
+      txid,
+      proof_path: path,
+      status: "pending"
+    });
+    if (ins.error) {
+      return toast(
+        ins.error.code === "23505"
+          ? "Rechargement déjà en cours pour ce montant."
+          : ins.error.message
+      );
+    }
+
+    e.target.reset();
+    toast("Preuve envoyée pour validation.");
+    await refreshUserDepositsBanner();
+    openView("home");
+  } finally {
+    isSubmittingDeposit = false;
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Envoyer la preuve";
+    }
+  }
 });
 
 document.getElementById("withdraw-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (isSubmittingWithdraw) return toast("Retrait déjà en cours…");
+
+  const submitBtn = e.target.querySelector("button[type='submit']");
   const amount = parseFloat(document.getElementById("wd-amount")?.value || "0");
   const wallet = document.getElementById("wd-wallet")?.value.trim() || "";
-  const { error } = await sb.rpc("request_withdrawal", { p_amount: amount, p_wallet: wallet });
-  if (error) return toast(error.message);
-  e.target.reset();
-  toast("Retrait soumis à l'Admin.");
-  openView("home");
-  refreshDashboard();
+
+  isSubmittingWithdraw = true;
+  if (submitBtn) submitBtn.disabled = true;
+
+  try {
+    const { error } = await sb.rpc("request_withdrawal", { p_amount: amount, p_wallet: wallet });
+    if (error) return toast(error.message);
+    e.target.reset();
+    toast("Retrait soumis à l'Admin.");
+    openView("home");
+    refreshDashboard();
+  } finally {
+    isSubmittingWithdraw = false;
+    if (submitBtn) submitBtn.disabled = false;
+  }
 });
 
 document.getElementById("gen-code-form")?.addEventListener("submit", async (e) => {
@@ -489,31 +707,31 @@ document.getElementById("gen-code-form")?.addEventListener("submit", async (e) =
 });
 
 async function approveDeposit(id) {
-  const { error } = await sb.rpc("admin_approve_deposit", { p_deposit_id: id });
-  if (error) return toast(error.message);
-  toast("Dépôt crédité.");
-  refreshDashboard();
+  if (!id || approvingDeposits.has(id)) return toast("Validation déjà en cours…");
+  approvingDeposits.add(id);
+  try {
+    const { error } = await sb.rpc("admin_approve_deposit", { p_deposit_id: id });
+    if (error) return toast(error.message);
+    toast("Dépôt crédité et bonus (1re recharge) traités.");
+    await refreshDashboard();
+  } finally {
+    approvingDeposits.delete(id);
+  }
 }
 
 async function reviewWd(id, decision) {
-  const { error } = await sb.rpc("admin_review_withdrawal", { p_withdrawal_id: id, p_decision: decision });
-  if (error) return toast(error.message);
-  toast(decision === "approved" ? "Retrait approuvé." : "Retrait refusé et remboursé.");
-  refreshDashboard();
+  const key = `${id}:${decision}`;
+  if (!id || reviewingWithdrawals.has(key)) return toast("Traitement déjà en cours…");
+  reviewingWithdrawals.add(key);
+  try {
+    const { error } = await sb.rpc("admin_review_withdrawal", { p_withdrawal_id: id, p_decision: decision });
+    if (error) return toast(error.message);
+    toast(decision === "approved" ? "Retrait approuvé." : "Retrait refusé et remboursé.");
+    await refreshDashboard();
+  } finally {
+    reviewingWithdrawals.delete(key);
+  }
 }
-
-setInterval(updateSignalWindowUI, 1000);
-updateSignalWindowUI();
-
-if (sb) {
-  sb.auth.onAuthStateChange((_ev, session) => {
-    currentUser = session?.user || null;
-    document.getElementById("auth-view")?.classList.toggle("hidden", !!currentUser);
-    document.getElementById("app-view")?.classList.toggle("hidden", !currentUser);
-    if (currentUser) refreshDashboard();
-  });
-}
-const REFERRAL_BONUS_RATES = { 1: 0.07, 2: 0.02, 3: 0.01 };
 
 function openReferralBonusView() {
   openView("referral-bonus");
@@ -556,4 +774,16 @@ async function loadReferralBonusHistory() {
         </div>`).join("")
       : `<div class="tx-row">Aucun bonus de parrainage reçu pour le moment.</div>`;
   }
+}
+
+setInterval(updateSignalWindowUI, 1000);
+updateSignalWindowUI();
+
+if (sb) {
+  sb.auth.onAuthStateChange((_ev, session) => {
+    currentUser = session?.user || null;
+    document.getElementById("auth-view")?.classList.toggle("hidden", !!currentUser);
+    document.getElementById("app-view")?.classList.toggle("hidden", !currentUser);
+    if (currentUser) refreshDashboard();
+  });
 }
