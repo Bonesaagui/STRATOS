@@ -3,6 +3,9 @@ const SUPABASE_ANON_KEY = "sb_publishable_XBjDssMtuIH63Hw84br1WQ_Dgp-gJ3S";
 const DEPOSIT_WALLET = "0x67eabDDC044Ff4e7E1B7c4cc462922e79454bed7";
 const SIMPLEX_CHAT_URL = "https://smp12.simplex.im/g#U212y5B5c7R4gndPrPZtE8Ktb1ZWnS2jxaQVIMKqT9U";
 const SIGNAL_TZ = "Africa/Porto-Novo";
+const SIGNAL_START_SEC = 16 * 3600 + 30 * 60; // 16:30:00 WAT (test)
+const SIGNAL_END_SEC = 17 * 3600;           // 17:00:00 WAT (test)
+const DAY_SEC = 24 * 3600;
 const REFERRAL_BONUS_RATES = { 1: 0.07, 2: 0.02, 3: 0.01 };
 
 const SUPPORT_NOTICE_DURATION_MS = 10 * 1000;
@@ -267,11 +270,10 @@ function copyWallet() {
 
 function copySignalCode() {
   const win = getSignalWindowState();
-  if (!win.isOpen) return toast("La fenêtre du signal (15h50 - 16h00) est fermée.");
+  if (!win.isOpen) return toast(`La fenêtre du signal (${win.label}) est fermée.`);
   if (!currentSignalCode) return toast("Aucun code actif pour le moment.");
   navigator.clipboard.writeText(currentSignalCode).then(() => toast("Code du signal copié."));
 }
-
 
 function copyRefCode() {
   const code = (document.getElementById("my-ref-code")?.textContent || "").trim();
@@ -330,13 +332,9 @@ function getSignalWindowState() {
   };
 }
 
-
-
-
 function getWithdrawWindowState() {
   const START_SEC = 11 * 3600;
   const END_SEC = 16 * 3600;
-  const DAY_SEC = 24 * 3600;
   const { totalSec } = getSignalClockParts();
 
   if (totalSec >= START_SEC && totalSec <= END_SEC) {
@@ -376,7 +374,7 @@ function updateSignalWindowUI() {
 
   if (!win.isOpen) {
     if (codeEl) codeEl.textContent = "FERMÉ";
-    if (metaEl) metaEl.textContent = `${win.label} • Fenêtre stricte 15h31 à 15h33 (WAT).`;
+    if (metaEl) metaEl.textContent = `${win.label} • Fenêtre stricte ${win.label} (WAT).`;
     if (redeemBtn) redeemBtn.disabled = true;
     if (redeemInput) redeemInput.disabled = true;
   } else {
