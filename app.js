@@ -332,6 +332,7 @@ function getSignalWindowState() {
 
 
 
+
 function getWithdrawWindowState() {
   const START_SEC = 11 * 3600;
   const END_SEC = 16 * 3600;
