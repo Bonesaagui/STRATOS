@@ -514,12 +514,25 @@ function subscribeStratosRealtime() {
 }
 async function fetchActiveSignalCode() {
   if (!sb || !currentUser) return;
-  const todayWat = new Intl.DateTimeFormat("en-CA", { timeZone: SIGNAL_TZ }).format(new Date());
-  const { data, error } = await sb.from("daily_signals").select("code").eq("signal_date", todayWat).maybeSingle();
-  if (error) return console.log("Erreur lecture daily_signals :", error.message);
+  const todayWat = new Intl.DateTimeFormat("en-CA", {
+    timeZone: SIGNAL_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(new Date());
+  const { data, error } = await sb
+    .from("daily_signals")
+    .select("code")
+    .eq("signal_date", todayWat)
+    .maybeSingle();
+  if (error) {
+    console.log("Erreur lecture daily_signals :", error.message);
+    return;
+  }
   currentSignalCode = data?.code ? String(data.code).trim() : null;
   updateSignalWindowUI();
 }
+
 
 async function refreshDashboard() {
   if (!sb || !currentUser) return;
