@@ -267,7 +267,7 @@ function copyWallet() {
 
 function copySignalCode() {
   const win = getSignalWindowState();
-  if (!win.isOpen) return toast("La fenêtre du signal (19h00 - 20h30) est fermée.");
+  if (!win.isOpen) return toast("La fenêtre du signal (15h40 - 15h50) est fermée.");
   if (!currentSignalCode) return toast("Aucun code actif pour le moment.");
   navigator.clipboard.writeText(currentSignalCode).then(() => toast("Code du signal copié."));
 }
@@ -309,7 +309,7 @@ function getSignalWindowState() {
   const { totalSec } = getSignalClockParts();
 
   if (totalSec >= START_SEC && totalSec <= END_SEC) {
-    return { status: "open", isOpen: true, remainingSec: END_SEC - totalSec, label: "OUVERT (19h00 - 20h30)" };
+    return { status: "open", isOpen: true, remainingSec: END_SEC - totalSec, label: "OUVERT (15h40 - 15h50)" };
   }
 
   const remainingSec = totalSec < START_SEC ? START_SEC - totalSec : DAY_SEC - totalSec + START_SEC;
@@ -317,7 +317,7 @@ function getSignalWindowState() {
     status: totalSec < START_SEC ? "before" : "closed",
     isOpen: false,
     remainingSec,
-    label: totalSec < START_SEC ? "VERROUILLÉ (ouvre à 19h00)" : "FERMÉ (retour demain 19h00)"
+    label: totalSec < START_SEC ? "VERROUILLÉ (ouvre à 15h50)" : "FERMÉ (retour demain 15h40)"
   };
 }
 
