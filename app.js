@@ -284,9 +284,6 @@ function copyRefLink() {
   if (!link || link.startsWith("Code personnel")) return toast("Lien non disponible.");
   navigator.clipboard.writeText(link).then(() => toast("Lien d'invitation copié."));
 }
-const SIGNAL_TZ = "Africa/Porto-Novo";
-const SIGNAL_START_SEC = 15 * 3600 + 50 * 60; // 15:50:00
-const SIGNAL_END_SEC = 16 * 3600;           // 16:00:00
 
 function getSignalClockParts() {
   const parts = new Intl.DateTimeFormat("en-GB", {
