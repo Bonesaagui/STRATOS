@@ -301,11 +301,6 @@ function getSignalClockParts() {
   return { hour, minute, second, totalSec: hour * 3600 + minute * 60 + second };
 }
 
-const SIGNAL_TZ = "Africa/Porto-Novo"; // WAT (UTC+1)
-const SIGNAL_START_SEC = 16 * 3600 + 30 * 60; // 16:30:00 WAT (test)
-const SIGNAL_END_SEC = 17 * 3600;           // 17:00:00 WAT (test)
-const DAY_SEC = 24 * 3600;
-
 function getSignalWindowState() {
   const { totalSec } = getSignalClockParts();
   const isOpen = totalSec >= SIGNAL_START_SEC && totalSec < SIGNAL_END_SEC;
