@@ -1,11 +1,10 @@
-const SUPABASE_URL = "https://phjyoddxpvykqsyeawrx.supabase.co";
-const SUPABASE_ANON_KEY = "sb_publishable_5a3IgIlLy_sLtMtK1eydZQ_1Xk9gCpr";
+const SUPABASE_URL = "https://gawiwyzpjekojihurbb.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_XBjDssMtuIH63Hw84br1WQ_Dgp-gJ3S";
 const DEPOSIT_WALLET = "0x67eabDDC044Ff4e7E1B7c4cc462922e79454bed7";
 const SIMPLEX_CHAT_URL = "https://smp12.simplex.im/g#U212y5B5c7R4gndPrPZtE8Ktb1ZWnS2jxaQVIMKqT9U";
 const SIGNAL_TZ = "Africa/Porto-Novo";
 const REFERRAL_BONUS_RATES = { 1: 0.07, 2: 0.02, 3: 0.01 };
 
-const ENABLE_LEGACY_TABLES = false;
 const SUPPORT_NOTICE_DURATION_MS = 10 * 1000;
 
 function hasValidSupabaseConfig() {
@@ -30,6 +29,8 @@ let currentSignalCode = null;
 let historyFilter = "all";
 let allTransactionsCache = [];
 let serverDepositsCache = [];
+let lockedWithdrawAddress = "";
+let withdrawAddressCleared = false;
 let isSubmittingDeposit = false;
 let realtimeChannel = null;
 let supportNoticeTimeout = null;
@@ -89,25 +90,8 @@ function renderPendingDepositBanner(deposits = []) {
 }
 
 function renderDepositHistorySection(deposits = []) {
-  const container =
-    document.getElementById("deposit-history-list") ||
-    document.getElementById("recharge-history-list");
-
-  const anchor =
-    container ||
-    Array.from(document.querySelectorAll("*")).find(
-      (el) => el.children.length === 0 && /historique de mes recharges/i.test(el.textContent || "")
-    )?.parentElement;
-
-  if (!anchor) return;
-
-  let listEl = container;
-  if (!listEl) {
-    listEl = document.createElement("div");
-    listEl.id = "deposit-history-list";
-    listEl.style.marginTop = "10px";
-    anchor.appendChild(listEl);
-  }
+  const listEl = document.getElementById("deposit-history-list");
+  if (!listEl) return;
 
   if (!deposits.length) {
     listEl.innerHTML = `<div class="tx-row">Aucune recharge enregistrée.</div>`;
@@ -188,16 +172,6 @@ function setAuthMode(mode) {
   }
 }
 
-document.getElementById("seg-signup")?.addEventListener("click", (e) => {
-  e.preventDefault();
-  setAuthMode("signup");
-});
-
-document.getElementById("seg-login")?.addEventListener("click", (e) => {
-  e.preventDefault();
-  setAuthMode("login");
-});
-
 document.addEventListener("DOMContentLoaded", () => {
   setAuthMode(authMode);
 });
@@ -253,6 +227,8 @@ document.getElementById("auth-form")?.addEventListener("submit", async (e) => {
 });
 
 async function signOutUser() {
+  lockedWithdrawAddress = "";
+  withdrawAddressCleared = false;
   if (realtimeChannel && sb) {
     sb.removeChannel(realtimeChannel);
     realtimeChannel = null;
@@ -325,7 +301,6 @@ function getSignalWindowState() {
   }
 
   const remainingSec = totalSec < START_SEC ? START_SEC - totalSec : DAY_SEC - totalSec + START_SEC;
-
   return {
     status: totalSec < START_SEC ? "before" : "closed",
     isOpen: false,
@@ -350,7 +325,6 @@ function getWithdrawWindowState() {
   }
 
   const remainingSec = totalSec < START_SEC ? START_SEC - totalSec : DAY_SEC - totalSec + START_SEC;
-
   return {
     status: totalSec < START_SEC ? "before" : "closed",
     isOpen: false,
@@ -406,7 +380,7 @@ function updateWithdrawWindowUI() {
 
 async function loadTeamNetwork(prof) {
   if (!currentUser) return;
-  const code = (prof?.invite_code || prof?.referral_code || "").trim();
+  const code = (prof?.invite_code || "").trim();
   const link = code
     ? `${window.location.origin}${window.location.pathname}?ref=${encodeURIComponent(code)}`
     : "Code personnel en cours d'attribution";
@@ -467,8 +441,15 @@ function renderTransactionsList() {
 
 function refreshDepositUI(deposits = serverDepositsCache) {
   const items = Array.isArray(deposits) ? deposits : [];
+  const hasPending = items.some((d) => (d.status || "").toLowerCase() === "pending");
+
   renderPendingDepositBanner(items);
   renderDepositHistorySection(items);
+
+  const form = document.getElementById("deposit-form");
+  if (form && !hasPending && !isSubmittingDeposit) {
+    form.classList.remove("hidden");
+  }
 
   const dbBalance = Number(currentProfile?.balance || 0);
   const dbDailyGains = Number(currentProfile?.daily_gains || 0);
@@ -482,12 +463,15 @@ function refreshDepositUI(deposits = serverDepositsCache) {
   setText("kpi-portfolio", `$${dbBalance.toFixed(2)}`);
   setText("kpi-daily", `+$${dbDailyGains.toFixed(2)}`);
 
-  allTransactionsCache = items.map((d) => ({
+  const profileHistory = Array.isArray(currentProfile?.history_records) ? currentProfile.history_records : [];
+  const depositRows = items.map((d) => ({
     type: d.status === "approved" ? "Dépôt approuvé" : "Recharge (en cours de traitement)",
     amount: Number(d.amount || 0),
     created_at: d.created_at,
     status: d.status
   }));
+
+  allTransactionsCache = [...depositRows, ...profileHistory];
   renderTransactionsList();
 }
 
@@ -509,36 +493,48 @@ function subscribeStratosRealtime() {
 async function refreshDashboard() {
   if (!sb || !currentUser) return;
 
-  const { data: userRow, error: userErr } = await sb
-    .from("users")
-    .select("*")
-    .eq("auth_user_id", currentUser.id)
-    .maybeSingle();
+  try {
+    const { data: userRow, error: userErr } = await sb
+      .from("users")
+      .select("*")
+      .eq("auth_user_id", currentUser.id)
+      .maybeSingle();
 
-  if (userErr) {
-    toast("Lecture profil impossible : " + userErr.message);
+    if (userErr) {
+      toast("Lecture profil impossible : " + userErr.message);
+    }
+
+    currentProfile = userRow || {};
+
+    lockedWithdrawAddress = currentProfile.withdraw_address
+      ? String(currentProfile.withdraw_address).trim()
+      : "";
+    withdrawAddressCleared = !lockedWithdrawAddress;
+
+    const wdInput = document.getElementById("wd-wallet");
+    if (wdInput) wdInput.value = lockedWithdrawAddress;
+
+    if (currentProfile?.status === "suspended") {
+      toast("Votre compte est suspendu. Contactez l'administrateur.");
+    }
+
+    const setText = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = val;
+    };
+
+    setText("user-email-label", currentProfile?.email || currentUser.email || "");
+    setText("kpi-withdrawals", "$0.00");
+    document.getElementById("admin-menu-card")?.classList.toggle("hidden", currentProfile?.role !== "admin");
+
+    await loadTeamNetwork(currentProfile);
+    updateSignalWindowUI();
+    updateWithdrawWindowUI();
+    const deposits = await fetchServerDeposits();
+    refreshDepositUI(deposits);
+  } catch (err) {
+    console.log("Erreur refreshDashboard :", err);
   }
-
-  currentProfile = userRow || {};
-
-  if (currentProfile?.status === "suspended") {
-    toast("Votre compte est suspendu. Contactez l'administrateur.");
-  }
-
-  const setText = (id, val) => {
-    const el = document.getElementById(id);
-    if (el) el.textContent = val;
-  };
-
-  setText("user-email-label", currentProfile?.email || currentUser.email || "");
-  setText("kpi-withdrawals", "$0.00");
-  document.getElementById("admin-menu-card")?.classList.toggle("hidden", currentProfile?.role !== "admin");
-
-  await loadTeamNetwork(currentProfile);
-  updateSignalWindowUI();
-  updateWithdrawWindowUI();
-  const deposits = await fetchServerDeposits();
-  refreshDepositUI(deposits);
 }
 
 function showTemporarySupportNotice(form) {
@@ -568,7 +564,7 @@ document.getElementById("deposit-form")?.addEventListener("submit", async (e) =>
   const txid = (document.getElementById("dep-txid")?.value || "").trim();
   const file = document.getElementById("dep-proof")?.files?.[0];
 
-  if (!amount || amount <= 0) return toast("Indiquez un montant valide.");
+  if (!amount || amount < 20 || amount > 1000) return toast("Montant autorisé : 20 $ à 1 000 $.");
   if (!file) return toast("Ajoutez une preuve.");
 
   isSubmittingDeposit = true;
@@ -601,13 +597,6 @@ document.getElementById("deposit-form")?.addEventListener("submit", async (e) =>
   }
 });
 
-function showDepositFormAgain() {
-  const form = document.getElementById("deposit-form");
-  const notice = document.getElementById("deposit-submitted-notice");
-  if (form) form.classList.remove("hidden");
-  if (notice) notice.classList.add("hidden");
-}
-
 document.getElementById("redeem-form")?.addEventListener("submit", (e) => {
   e.preventDefault();
   toast("Validation gérée par l'administrateur.");
@@ -632,19 +621,6 @@ function openReferralBonusView() {
   if (totalEl) totalEl.textContent = "$0.00";
   if (listEl) listEl.innerHTML = `<div class="tx-row">Aucun bonus enregistré pour le moment.</div>`;
 }
-
-async function loadAdminQueues() {}
-async function loadAdminMembersOverview() {}
-function renderAdminMembersOverview() {}
-function openMemberDrawer() {}
-function closeMemberDrawer() {}
-async function saveMemberBalance() {}
-async function toggleDrawerMemberStatus() {}
-async function resetDrawerMemberPassword() {}
-async function toggleMemberStatus() {}
-async function promptResetPassword() {}
-async function approveDeposit() {}
-async function reviewWd() {}
 
 setInterval(() => {
   updateSignalWindowUI();
