@@ -313,24 +313,37 @@ function getSignalWindowState() {
 }
 
 
-function getSignalWindowState() {
-  const START_SEC = 19 * 3600;
-  const END_SEC = 20 * 3600 + 30 * 60;
-  const DAY_SEC = 24 * 3600;
-  const { totalSec } = getSignalClockParts();
+const SIGNAL_TZ = "Africa/Porto-Novo"; // WAT (UTC+1)
+const SIGNAL_START_SEC = 16 * 3600 + 30 * 60; // 16:30:00 WAT (test)
+const SIGNAL_END_SEC = 17 * 3600;           // 17:00:00 WAT (test)
+const DAY_SEC = 24 * 3600;
 
-  if (totalSec >= START_SEC && totalSec <= END_SEC) {
-    return { status: "open", isOpen: true, remainingSec: END_SEC - totalSec, label: "OUVERT (15h40 - 15h50)" };
+function getSignalWindowState() {
+  const { totalSec } = getSignalClockParts();
+  const isOpen = totalSec >= SIGNAL_START_SEC && totalSec < SIGNAL_END_SEC;
+
+  let targetSec;
+  let mode;
+  if (totalSec < SIGNAL_START_SEC) {
+    targetSec = SIGNAL_START_SEC;
+    mode = "BEFORE_OPEN";
+  } else if (isOpen) {
+    targetSec = SIGNAL_END_SEC;
+    mode = "OPEN";
+  } else {
+    targetSec = SIGNAL_START_SEC + DAY_SEC;
+    mode = "EXPIRED_NEXT_DAY";
   }
 
-  const remainingSec = totalSec < START_SEC ? START_SEC - totalSec : DAY_SEC - totalSec + START_SEC;
   return {
-    status: totalSec < START_SEC ? "before" : "closed",
-    isOpen: false,
-    remainingSec,
-    label: totalSec < START_SEC ? "VERROUILLÉ (ouvre à 15h50)" : "FERMÉ (retour demain 15h40)"
+    isOpen,
+    mode,
+    totalSec,
+    secondsRemaining: Math.max(0, targetSec - totalSec),
+    label: "16h30 - 17h00"
   };
 }
+
 
 function getWithdrawWindowState() {
   const START_SEC = 11 * 3600;
