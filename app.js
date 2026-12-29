@@ -3,8 +3,8 @@ const SUPABASE_ANON_KEY = "sb_publishable_XBjDssMtuIH63Hw84br1WQ_Dgp-gJ3S";
 const DEPOSIT_WALLET = "0x67eabDDC044Ff4e7E1B7c4cc462922e79454bed7";
 const SIMPLEX_CHAT_URL = "https://smp12.simplex.im/g#U212y5B5c7R4gndPrPZtE8Ktb1ZWnS2jxaQVIMKqT9U";
 const SIGNAL_TZ = "Africa/Porto-Novo";
-const SIGNAL_START_SEC = 17 * 3600 + 15 * 60; // 17:15:00 WAT (test)
-const SIGNAL_END_SEC = 17 * 3600 + 45 * 60;   // 17:45:00 WAT (test)
+const SIGNAL_START_SEC = 19 * 3600;           // 19:00:00 WAT
+const SIGNAL_END_SEC = 20 * 3600 + 30 * 60;   // 20:30:00 WAT
 const DAY_SEC = 24 * 3600;
 const REFERRAL_BONUS_RATES = { 1: 0.07, 2: 0.02, 3: 0.01 };
 
@@ -19,7 +19,6 @@ function hasValidSupabaseConfig() {
     SUPABASE_ANON_KEY.length > 20
   );
 }
-
 
 const sb =
   hasValidSupabaseConfig() && window.supabase && typeof window.supabase.createClient === "function"
@@ -92,6 +91,7 @@ function renderPendingDepositBanner(deposits = []) {
   text.textContent = `${pending.length} dépôt(s) ($${totalPending.toFixed(2)} USDT) — ${formatStatusLabel("pending")}.`;
   banner.classList.remove("hidden");
 }
+
 function dedupeTransactions(items = []) {
   const seen = new Set();
   return items.filter((item) => {
@@ -245,6 +245,7 @@ document.getElementById("auth-form")?.addEventListener("submit", async (e) => {
 async function signOutUser() {
   lockedWithdrawAddress = "";
   withdrawAddressCleared = false;
+  currentSignalCode = null;
   if (realtimeChannel && sb) {
     sb.removeChannel(realtimeChannel);
     realtimeChannel = null;
@@ -259,6 +260,9 @@ function openView(name) {
   refreshDepositUI();
   updateWithdrawWindowUI();
   updateSignalWindowUI();
+  if (name === "signal") {
+    fetchActiveSignalCode();
+  }
 }
 
 function openSimpleXCommunity() {
@@ -304,6 +308,15 @@ function getSignalClockParts() {
   return { hour, minute, second, totalSec: hour * 3600 + minute * 60 + second };
 }
 
+function formatWindowLabel(startSec, endSec) {
+  const fmt = (sec) => {
+    const h = String(Math.floor(sec / 3600)).padStart(2, "0");
+    const m = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
+    return `${h}h${m}`;
+  };
+  return `${fmt(startSec)} - ${fmt(endSec)}`;
+}
+
 function getSignalWindowState() {
   const { totalSec } = getSignalClockParts();
   const isOpen = totalSec >= SIGNAL_START_SEC && totalSec < SIGNAL_END_SEC;
@@ -329,7 +342,7 @@ function getSignalWindowState() {
     totalSec,
     secondsRemaining,
     remainingSec: secondsRemaining,
-    label: "16h30 - 17h00"
+    label: formatWindowLabel(SIGNAL_START_SEC, SIGNAL_END_SEC)
   };
 }
 
@@ -510,8 +523,12 @@ function subscribeStratosRealtime() {
     .on("postgres_changes", { event: "*", schema: "public", table: "users" }, async () => {
       await refreshDashboard();
     })
+    .on("postgres_changes", { event: "*", schema: "public", table: "daily_signals" }, async () => {
+      await fetchActiveSignalCode();
+    })
     .subscribe();
 }
+
 async function fetchActiveSignalCode() {
   if (!sb || !currentUser) return;
   const todayWat = new Intl.DateTimeFormat("en-CA", {
@@ -520,11 +537,13 @@ async function fetchActiveSignalCode() {
     month: "2-digit",
     day: "2-digit"
   }).format(new Date());
+
   const { data, error } = await sb
     .from("daily_signals")
     .select("code")
     .eq("signal_date", todayWat)
     .maybeSingle();
+
   if (error) {
     console.log("Erreur lecture daily_signals :", error.message);
     return;
@@ -532,7 +551,6 @@ async function fetchActiveSignalCode() {
   currentSignalCode = data?.code ? String(data.code).trim() : null;
   updateSignalWindowUI();
 }
-
 
 async function refreshDashboard() {
   if (!sb || !currentUser) return;
@@ -572,7 +590,7 @@ async function refreshDashboard() {
     document.getElementById("admin-menu-card")?.classList.toggle("hidden", currentProfile?.role !== "admin");
 
     await loadTeamNetwork(currentProfile);
-    updateSignalWindowUI();
+    await fetchActiveSignalCode();
     updateWithdrawWindowUI();
     const deposits = await fetchServerDeposits();
     refreshDepositUI(deposits);
