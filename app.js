@@ -88,6 +88,18 @@ function renderPendingDepositBanner(deposits = []) {
   text.textContent = `${pending.length} dépôt(s) ($${totalPending.toFixed(2)} USDT) — ${formatStatusLabel("pending")}.`;
   banner.classList.remove("hidden");
 }
+function dedupeTransactions(items = []) {
+  const seen = new Set();
+  return items.filter((item) => {
+    const depId = item?.deposit_id ?? item?.id ?? "";
+    const type = (item?.type || "").trim().toLowerCase();
+    const amount = Number(item?.amount ?? 0).toFixed(2);
+    const key = depId ? `dep:${depId}` : `tx:${type}:${amount}:${item?.created_at || ""}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 
 function renderDepositHistorySection(deposits = []) {
   const listEl = document.getElementById("deposit-history-list");
