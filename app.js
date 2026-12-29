@@ -267,10 +267,11 @@ function copyWallet() {
 
 function copySignalCode() {
   const win = getSignalWindowState();
-  if (!win.isOpen) return toast("La fenêtre du signal (15h40 - 15h50) est fermée.");
+  if (!win.isOpen) return toast("La fenêtre du signal (15h50 - 16h00) est fermée.");
   if (!currentSignalCode) return toast("Aucun code actif pour le moment.");
   navigator.clipboard.writeText(currentSignalCode).then(() => toast("Code du signal copié."));
 }
+
 
 function copyRefCode() {
   const code = (document.getElementById("my-ref-code")?.textContent || "").trim();
@@ -283,6 +284,9 @@ function copyRefLink() {
   if (!link || link.startsWith("Code personnel")) return toast("Lien non disponible.");
   navigator.clipboard.writeText(link).then(() => toast("Lien d'invitation copié."));
 }
+const SIGNAL_TZ = "Africa/Porto-Novo";
+const SIGNAL_START_SEC = 15 * 3600 + 50 * 60; // 15:50:00
+const SIGNAL_END_SEC = 16 * 3600;           // 16:00:00
 
 function getSignalClockParts() {
   const parts = new Intl.DateTimeFormat("en-GB", {
@@ -294,13 +298,23 @@ function getSignalClockParts() {
   }).formatToParts(new Date());
 
   const get = (type) => Number(parts.find((p) => p.type === type)?.value || 0);
-  return {
-    hour: get("hour"),
-    minute: get("minute"),
-    second: get("second"),
-    totalSec: get("hour") * 3600 + get("minute") * 60 + get("second")
-  };
+  const hour = get("hour");
+  const minute = get("minute");
+  const second = get("second");
+  return { hour, minute, second, totalSec: hour * 3600 + minute * 60 + second };
 }
+
+function getSignalWindowState() {
+  const { totalSec } = getSignalClockParts();
+  const isOpen = totalSec >= SIGNAL_START_SEC && totalSec < SIGNAL_END_SEC;
+  const secondsRemaining = totalSec < SIGNAL_START_SEC
+    ? SIGNAL_START_SEC - totalSec
+    : isOpen
+      ? SIGNAL_END_SEC - totalSec
+      : 0;
+  return { isOpen, secondsRemaining, totalSec };
+}
+
 
 function getSignalWindowState() {
   const START_SEC = 19 * 3600;
