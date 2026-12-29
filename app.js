@@ -364,7 +364,7 @@ function updateSignalWindowUI() {
 
   if (!win.isOpen) {
     if (codeEl) codeEl.textContent = "FERMÉ";
-    if (metaEl) metaEl.textContent = `${win.label} • Fenêtre stricte 19h00 à 20h30 (WAT).`;
+    if (metaEl) metaEl.textContent = `${win.label} • Fenêtre stricte 15h31 à 15h33 (WAT).`;
     if (redeemBtn) redeemBtn.disabled = true;
     if (redeemInput) redeemInput.disabled = true;
   } else {
