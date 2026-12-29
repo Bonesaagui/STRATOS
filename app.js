@@ -301,18 +301,6 @@ function getSignalClockParts() {
   return { hour, minute, second, totalSec: hour * 3600 + minute * 60 + second };
 }
 
-function getSignalWindowState() {
-  const { totalSec } = getSignalClockParts();
-  const isOpen = totalSec >= SIGNAL_START_SEC && totalSec < SIGNAL_END_SEC;
-  const secondsRemaining = totalSec < SIGNAL_START_SEC
-    ? SIGNAL_START_SEC - totalSec
-    : isOpen
-      ? SIGNAL_END_SEC - totalSec
-      : 0;
-  return { isOpen, secondsRemaining, totalSec };
-}
-
-
 const SIGNAL_TZ = "Africa/Porto-Novo"; // WAT (UTC+1)
 const SIGNAL_START_SEC = 16 * 3600 + 30 * 60; // 16:30:00 WAT (test)
 const SIGNAL_END_SEC = 17 * 3600;           // 17:00:00 WAT (test)
@@ -335,14 +323,18 @@ function getSignalWindowState() {
     mode = "EXPIRED_NEXT_DAY";
   }
 
+  const secondsRemaining = Math.max(0, targetSec - totalSec);
+
   return {
     isOpen,
     mode,
     totalSec,
-    secondsRemaining: Math.max(0, targetSec - totalSec),
+    secondsRemaining,
+    remainingSec: secondsRemaining,
     label: "16h30 - 17h00"
   };
 }
+
 
 
 function getWithdrawWindowState() {
