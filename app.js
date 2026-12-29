@@ -2,9 +2,9 @@ const SUPABASE_URL = "https://gawuiwyzpjekojihurbb.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_XBjDssMtuIH63Hw84br1WQ_Dgp-gJ3S";
 const DEPOSIT_WALLET = "0x67eabDDC044Ff4e7E1B7c4cc462922e79454bed7";
 const SIMPLEX_CHAT_URL = "https://smp12.simplex.im/g#U212y5B5c7R4gndPrPZtE8Ktb1ZWnS2jxaQVIMKqT9U";
+const SIGNAL_TZ = "Africa/Porto-Novo";
 const SIGNAL_START_SEC = 17 * 3600 + 15 * 60; // 17:15:00 WAT (test)
 const SIGNAL_END_SEC = 17 * 3600 + 45 * 60;   // 17:45:00 WAT (test)
-const SIGNAL_END_SEC = 17 * 3600;           // 17:00:00 WAT (test)
 const DAY_SEC = 24 * 3600;
 const REFERRAL_BONUS_RATES = { 1: 0.07, 2: 0.02, 3: 0.01 };
 
@@ -19,6 +19,7 @@ function hasValidSupabaseConfig() {
     SUPABASE_ANON_KEY.length > 20
   );
 }
+
 
 const sb =
   hasValidSupabaseConfig() && window.supabase && typeof window.supabase.createClient === "function"
