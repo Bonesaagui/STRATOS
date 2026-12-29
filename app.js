@@ -1,4 +1,4 @@
-const SUPABASE_URL = "https://gawiwyzpjekojihurbb.supabase.co";
+const SUPABASE_URL = "https://gawuiwyzpjekojihurbb.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_XBjDssMtuIH63Hw84br1WQ_Dgp-gJ3S";
 const DEPOSIT_WALLET = "0x67eabDDC044Ff4e7E1B7c4cc462922e79454bed7";
 const SIMPLEX_CHAT_URL = "https://smp12.simplex.im/g#U212y5B5c7R4gndPrPZtE8Ktb1ZWnS2jxaQVIMKqT9U";
