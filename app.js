@@ -455,7 +455,7 @@ async function loadTeamNetwork(prof) {
   };
 
   const listEl = document.getElementById("team-list");
-  if (!sb || !code) {
+  if (!sb) {
     setText("count-l1", 0);
     setText("count-l2", 0);
     setText("count-l3", 0);
@@ -464,68 +464,70 @@ async function loadTeamNetwork(prof) {
     return;
   }
 
-  const members = [];
-  let l1Count = 0;
-  let l2Count = 0;
-  let l3Count = 0;
+  let members = [];
+  let rpcOk = false;
 
   try {
-    // Niveau 1
-    const { data: l1Rows, error: l1Err } = await sb
-      .from("users")
-      .select("email, invite_code, created_at")
-      .ilike("referred_by", code);
+    const { data: rpcRows, error: rpcErr } = await sb.rpc("get_my_team_network");
+    if (!rpcErr && Array.isArray(rpcRows)) {
+      rpcOk = true;
+      members = rpcRows.map((r) => ({
+        email: r.email || "Membre",
+        level: Number(r.level || 1),
+        created_at: r.created_at
+      }));
+    }
+  } catch (_) {}
 
-    if (l1Err) throw l1Err;
-    const l1Users = Array.isArray(l1Rows) ? l1Rows : [];
-    l1Count = l1Users.length;
-
-    l1Users.forEach((u) => {
-      members.push({ email: u.email || "Membre", level: 1, created_at: u.created_at });
-    });
-
-    const l1Codes = l1Users
-      .map((u) => String(u.invite_code || "").trim().toUpperCase())
-      .filter(Boolean);
-
-    // Niveau 2
-    let l2Users = [];
-    if (l1Codes.length > 0) {
-      const { data: l2Rows, error: l2Err } = await sb
+  if (!rpcOk && code) {
+    try {
+      const { data: l1Rows } = await sb
         .from("users")
         .select("email, invite_code, created_at")
-        .in("referred_by", l1Codes);
+        .ilike("referred_by", code);
 
-      if (!l2Err && Array.isArray(l2Rows)) {
-        l2Users = l2Rows;
-        l2Count = l2Users.length;
+      const l1Users = Array.isArray(l1Rows) ? l1Rows : [];
+      l1Users.forEach((u) => {
+        members.push({ email: u.email || "Membre", level: 1, created_at: u.created_at });
+      });
+
+      const l1Codes = l1Users
+        .map((u) => String(u.invite_code || "").trim().toUpperCase())
+        .filter(Boolean);
+
+      let l2Users = [];
+      if (l1Codes.length > 0) {
+        const { data: l2Rows } = await sb
+          .from("users")
+          .select("email, invite_code, created_at")
+          .in("referred_by", l1Codes);
+        l2Users = Array.isArray(l2Rows) ? l2Rows : [];
         l2Users.forEach((u) => {
           members.push({ email: u.email || "Membre", level: 2, created_at: u.created_at });
         });
       }
-    }
 
-    const l2Codes = l2Users
-      .map((u) => String(u.invite_code || "").trim().toUpperCase())
-      .filter(Boolean);
+      const l2Codes = l2Users
+        .map((u) => String(u.invite_code || "").trim().toUpperCase())
+        .filter(Boolean);
 
-    // Niveau 3
-    if (l2Codes.length > 0) {
-      const { data: l3Rows, error: l3Err } = await sb
-        .from("users")
-        .select("email, invite_code, created_at")
-        .in("referred_by", l2Codes);
-
-      if (!l3Err && Array.isArray(l3Rows)) {
-        l3Count = l3Rows.length;
-        l3Rows.forEach((u) => {
+      if (l2Codes.length > 0) {
+        const { data: l3Rows } = await sb
+          .from("users")
+          .select("email, invite_code, created_at")
+          .in("referred_by", l2Codes);
+        (Array.isArray(l3Rows) ? l3Rows : []).forEach((u) => {
           members.push({ email: u.email || "Membre", level: 3, created_at: u.created_at });
         });
       }
+    } catch (err) {
+      console.log("Erreur chargement équipe Stratos :", err);
     }
-  } catch (err) {
-    console.log("Erreur chargement équipe Stratos :", err);
   }
+
+  const l1Count = members.filter((m) => m.level === 1).length;
+  const l2Count = members.filter((m) => m.level === 2).length;
+  const l3Count = members.filter((m) => m.level === 3).length;
 
   setText("count-l1", l1Count);
   setText("count-l2", l2Count);
@@ -548,6 +550,7 @@ async function loadTeamNetwork(prof) {
       : `<div class="tx-row">Aucun filleul inscrit pour le moment.</div>`;
   }
 }
+
 
 function setHistoryFilter(filter) {
   historyFilter = filter || "all";
