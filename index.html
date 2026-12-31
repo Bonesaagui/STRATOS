@@ -289,13 +289,31 @@
       </section>
 
       <!-- RETRAIT -->
-      <section id="view-withdraw" class="view">
+      <!-- RETRAIT -->
+      <section id="view-withdraw" class="view" style="position:relative;z-index:2;pointer-events:auto;">
         <div class="panel">
           <h2>Retrait USDT (BEP-20)</h2>
           <p class="muted">Minimum 0,5 USDT. Approbation manuelle requise.</p>
-          <form id="withdraw-form" class="stack">
-            <input type="number" id="wd-amount" min="4" step="0.01" placeholder="Montant (min. 4)" required />
-            <input type="text" id="wd-wallet" placeholder="Adresse BEP-20 (0x...)" required />
+          <form id="withdraw-form" class="stack" autocomplete="off">
+            <input
+              type="number"
+              id="wd-amount"
+              inputmode="decimal"
+              min="0.5"
+              step="0.01"
+              placeholder="Montant (min. 0.5)"
+              required
+            />
+            <input
+              type="text"
+              id="wd-wallet"
+              inputmode="text"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+              placeholder="Adresse BEP-20 (0x...)"
+              required
+            />
             <button type="submit" class="btn-cyan">Demander le retrait</button>
           </form>
         </div>
@@ -305,6 +323,7 @@
           <div id="withdraw-history-list" class="tx-list"></div>
         </div>
       </section>
+
 
       <!-- HISTORIQUE -->
       <section id="view-history" class="view">
