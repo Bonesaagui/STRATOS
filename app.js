@@ -399,6 +399,30 @@ function formatDuration(sec) {
   return `${h}:${m}:${s}`;
 }
 
+let isFetchingSignalCode = false;
+let lastSignalFetchAt = 0;
+
+async function syncDailySignalCode(slot = "19h") {
+  if (typeof supabase === "undefined" || !supabase?.rpc) return;
+  const now = Date.now();
+  if (isFetchingSignalCode || now - lastSignalFetchAt < 15000) return;
+
+  isFetchingSignalCode = true;
+  lastSignalFetchAt = now;
+  try {
+    const { data, error } = await supabase.rpc("get_daily_signal_code", { p_slot: slot });
+    if (error || !data) return;
+
+    if (data.is_open && data.code) {
+      currentSignalCode = data.code;
+      const codeEl = document.getElementById("daily-signal-code");
+      if (codeEl) codeEl.textContent = currentSignalCode;
+    }
+  } finally {
+    isFetchingSignalCode = false;
+  }
+}
+
 function updateSignalWindowUI() {
   const win = getSignalWindowState();
   const cdEl = document.getElementById("signal-countdown");
@@ -418,8 +442,10 @@ function updateSignalWindowUI() {
     if (redeemBtn) redeemBtn.disabled = false;
     if (redeemInput) redeemInput.disabled = false;
     if (codeEl) codeEl.textContent = currentSignalCode || "EN ATTENTE";
+    if (!currentSignalCode) syncDailySignalCode("19h");
   }
 }
+
 
 function updateWithdrawWindowUI() {
   const win = getWithdrawWindowState();
