@@ -607,7 +607,8 @@ function refreshDepositUI(deposits = serverDepositsCache) {
     if (el) el.textContent = val;
   };
 
-  setText("total-assets", `$${dbBalance.toFixed(2)}`);
+    const dbTotalAssets = dbBalance + dbDailyGains;
+  setText("total-assets", `$${dbTotalAssets.toFixed(2)}`);
   setText("kpi-portfolio", `$${dbBalance.toFixed(2)}`);
   setText("kpi-daily", `+$${dbDailyGains.toFixed(2)}`);
 
@@ -777,11 +778,60 @@ document.getElementById("redeem-form")?.addEventListener("submit", (e) => {
   toast("Validation gérée par l'administrateur.");
 });
 
-document.getElementById("withdraw-form")?.addEventListener("submit", (e) => {
+document.getElementById("withdraw-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (!sb || !currentUser || !currentProfile) return toast("Connectez-vous d'abord.");
+
   const win = getWithdrawWindowState();
   if (!win.isOpen) return toast(`Retraits fermés : ${win.label.toLowerCase()}.`);
-  toast("Retraits gérés par l'administrateur.");
+
+  const amount = parseFloat(document.getElementById("wd-amount")?.value || "0");
+  const wallet = (document.getElementById("wd-wallet")?.value || "").trim();
+  const availableGains = Number(currentProfile?.daily_gains || 0);
+
+  if (!Number.isFinite(amount) || amount < 0.5) {
+    return toast("Montant minimum de retrait : 0,5 USDT.");
+  }
+  if (amount > availableGains) {
+    return toast(`Solde Gain journalier insuffisant (disponible : $${availableGains.toFixed(2)}).`);
+  }
+  if (!wallet || !wallet.startsWith("0x") || wallet.length < 20) {
+    return toast("Veuillez saisir une adresse BEP-20 valide (0x...).");
+  }
+
+  const submitBtn = e.target.querySelector("button[type='submit']");
+  if (submitBtn) submitBtn.disabled = true;
+
+  try {
+    const newGains = Math.max(0, Number((availableGains - amount).toFixed(4)));
+    const prevHistory = parseHistoryRecords(currentProfile?.history_records);
+    const wdEntry = {
+      type: "Retrait USDT (BEP-20)",
+      amount: -amount,
+      wallet,
+      created_at: new Date().toISOString(),
+      status: "pending"
+    };
+
+    const { error } = await sb
+      .from("users")
+      .update({
+        daily_gains: newGains,
+        withdraw_address: wallet,
+        history_records: [...prevHistory, wdEntry]
+      })
+      .eq("id", currentProfile.id);
+
+    if (error) return toast("Erreur retrait : " + error.message);
+
+    e.target.reset();
+    toast(`Demande de retrait de $${amount.toFixed(2)} enregistrée (en attente d'approbation).`);
+    await refreshDashboard();
+  } catch (_err) {
+    toast("Erreur réseau lors de la demande de retrait.");
+  } finally {
+    if (submitBtn) submitBtn.disabled = !getWithdrawWindowState().isOpen;
+  }
 });
 
 document.getElementById("gen-code-form")?.addEventListener("submit", (e) => {
