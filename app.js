@@ -61,6 +61,27 @@ function formatStatusLabel(status) {
   }
 }
 
+function parseHistoryRecords(rawHistory) {
+  if (!rawHistory) return [];
+  if (Array.isArray(rawHistory)) return rawHistory;
+  if (typeof rawHistory === "string") {
+    try {
+      const parsed = JSON.parse(rawHistory);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+  return [];
+}
+
+function parseNumericAmount(val) {
+  if (typeof val === "number") return Number.isFinite(val) ? val : 0;
+  const cleaned = String(val || "").replace(/[^0-9.-]/g, "");
+  const num = parseFloat(cleaned);
+  return Number.isFinite(num) ? num : 0;
+}
+
 async function fetchServerDeposits() {
   if (!sb || !currentUser) return [];
   const { data, error } = await sb
@@ -97,8 +118,8 @@ function dedupeTransactions(items = []) {
   return items.filter((item) => {
     const depId = item?.deposit_id ?? item?.id ?? "";
     const type = (item?.type || "").trim().toLowerCase();
-    const amount = Number(item?.amount ?? 0).toFixed(2);
-    const key = depId ? `dep:${depId}` : `tx:${type}:${amount}:${item?.created_at || ""}`;
+    const amount = parseNumericAmount(item?.amount).toFixed(2);
+    const key = depId ? `dep:${depId}` : `tx:${type}:${amount}:${item?.created_at || item?.date || ""}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -262,6 +283,8 @@ function openView(name) {
   updateSignalWindowUI();
   if (name === "signal") {
     fetchActiveSignalCode();
+  } else if (name === "team") {
+    loadTeamNetwork(currentProfile);
   }
 }
 
@@ -416,7 +439,7 @@ function updateWithdrawWindowUI() {
 
 async function loadTeamNetwork(prof) {
   if (!currentUser) return;
-  const code = (prof?.invite_code || "").trim();
+  const code = String(prof?.invite_code || "").trim().toUpperCase();
   const link = code
     ? `${window.location.origin}${window.location.pathname}?ref=${encodeURIComponent(code)}`
     : "Code personnel en cours d'attribution";
@@ -431,14 +454,98 @@ async function loadTeamNetwork(prof) {
     if (el) el.textContent = String(val);
   };
 
-  setText("count-l1", 0);
-  setText("count-l2", 0);
-  setText("count-l3", 0);
-  setText("count-total", 0);
-
   const listEl = document.getElementById("team-list");
+  if (!sb || !code) {
+    setText("count-l1", 0);
+    setText("count-l2", 0);
+    setText("count-l3", 0);
+    setText("count-total", 0);
+    if (listEl) listEl.innerHTML = `<div class="tx-row">Aucun filleul inscrit pour le moment.</div>`;
+    return;
+  }
+
+  const members = [];
+  let l1Count = 0;
+  let l2Count = 0;
+  let l3Count = 0;
+
+  try {
+    // Niveau 1
+    const { data: l1Rows, error: l1Err } = await sb
+      .from("users")
+      .select("email, invite_code, created_at")
+      .ilike("referred_by", code);
+
+    if (l1Err) throw l1Err;
+    const l1Users = Array.isArray(l1Rows) ? l1Rows : [];
+    l1Count = l1Users.length;
+
+    l1Users.forEach((u) => {
+      members.push({ email: u.email || "Membre", level: 1, created_at: u.created_at });
+    });
+
+    const l1Codes = l1Users
+      .map((u) => String(u.invite_code || "").trim().toUpperCase())
+      .filter(Boolean);
+
+    // Niveau 2
+    let l2Users = [];
+    if (l1Codes.length > 0) {
+      const { data: l2Rows, error: l2Err } = await sb
+        .from("users")
+        .select("email, invite_code, created_at")
+        .in("referred_by", l1Codes);
+
+      if (!l2Err && Array.isArray(l2Rows)) {
+        l2Users = l2Rows;
+        l2Count = l2Users.length;
+        l2Users.forEach((u) => {
+          members.push({ email: u.email || "Membre", level: 2, created_at: u.created_at });
+        });
+      }
+    }
+
+    const l2Codes = l2Users
+      .map((u) => String(u.invite_code || "").trim().toUpperCase())
+      .filter(Boolean);
+
+    // Niveau 3
+    if (l2Codes.length > 0) {
+      const { data: l3Rows, error: l3Err } = await sb
+        .from("users")
+        .select("email, invite_code, created_at")
+        .in("referred_by", l2Codes);
+
+      if (!l3Err && Array.isArray(l3Rows)) {
+        l3Count = l3Rows.length;
+        l3Rows.forEach((u) => {
+          members.push({ email: u.email || "Membre", level: 3, created_at: u.created_at });
+        });
+      }
+    }
+  } catch (err) {
+    console.log("Erreur chargement équipe Stratos :", err);
+  }
+
+  setText("count-l1", l1Count);
+  setText("count-l2", l2Count);
+  setText("count-l3", l3Count);
+  setText("count-total", l1Count + l2Count + l3Count);
+
   if (listEl) {
-    listEl.innerHTML = `<div class="tx-row">Aucun filleul inscrit pour le moment.</div>`;
+    listEl.innerHTML = members.length
+      ? members
+          .map((m) => {
+            const dt = m.created_at ? new Date(m.created_at).toLocaleDateString("fr-FR") : "-";
+            const ratePct = Math.round((REFERRAL_BONUS_RATES[m.level] || 0) * 100);
+            return `
+              <div class="tx-row">
+                <div><strong>${m.email}</strong><br><small style="color:var(--muted)">Niveau ${m.level} (${ratePct}%)</small></div>
+                <div style="text-align:right"><small style="color:var(--muted)">${dt}</small></div>
+              </div>`;
+          })
+          .join("")
+      : `<div class="tx-row">Aucun filleul inscrit pour le moment.</div>`;
   }
 }
 
@@ -454,7 +561,7 @@ function renderTransactionsList() {
   const txListEl = document.getElementById("tx-list");
   if (!txListEl) return;
 
-  const filtered = (allTransactionsCache || []).filter((t) => {
+  const filtered = dedupeTransactions(allTransactionsCache || []).filter((t) => {
     const type = (t.type || "").toLowerCase();
     if (historyFilter === "deposits") return type.includes("deposit") || type.includes("recharge") || type.includes("dépôt");
     if (historyFilter === "signals") return type.includes("signal") || type.includes("gain");
@@ -464,13 +571,15 @@ function renderTransactionsList() {
 
   txListEl.innerHTML = filtered.length
     ? filtered
-        .map(
-          (t) => `
-      <div class="tx-row">
-        <div><strong>${t.type}</strong><br><small style="color:var(--muted)">${new Date(t.created_at).toLocaleString("fr-FR")}</small></div>
-        <div style="text-align:right"><strong>${Number(t.amount) >= 0 ? "+" : ""}$${Number(t.amount).toFixed(2)}</strong><br><small style="color:var(--cyan-bright)">${formatStatusLabel(t.status)}</small></div>
-      </div>`
-        )
+        .map((t) => {
+          const dt = t.created_at || t.date ? new Date(t.created_at || t.date).toLocaleString("fr-FR") : "-";
+          const amt = parseNumericAmount(t.amount);
+          return `
+            <div class="tx-row">
+              <div><strong>${t.type || "Opération"}</strong><br><small style="color:var(--muted)">${dt}</small></div>
+              <div style="text-align:right"><strong>${amt >= 0 ? "+" : ""}$${amt.toFixed(2)}</strong><br><small style="color:var(--cyan-bright)">${formatStatusLabel(t.status)}</small></div>
+            </div>`;
+        })
         .join("")
     : `<div class="tx-row">Aucune opération.</div>`;
 }
@@ -499,8 +608,9 @@ function refreshDepositUI(deposits = serverDepositsCache) {
   setText("kpi-portfolio", `$${dbBalance.toFixed(2)}`);
   setText("kpi-daily", `+$${dbDailyGains.toFixed(2)}`);
 
-  const profileHistory = Array.isArray(currentProfile?.history_records) ? currentProfile.history_records : [];
+  const profileHistory = parseHistoryRecords(currentProfile?.history_records);
   const depositRows = items.map((d) => ({
+    deposit_id: d.id,
     type: d.status === "approved" ? "Dépôt approuvé" : "Recharge (en cours de traitement)",
     amount: Number(d.amount || 0),
     created_at: d.created_at,
@@ -680,8 +790,31 @@ function openReferralBonusView() {
   openView("referral-bonus");
   const listEl = document.getElementById("ref-bonus-list");
   const totalEl = document.getElementById("ref-bonus-total");
-  if (totalEl) totalEl.textContent = "$0.00";
-  if (listEl) listEl.innerHTML = `<div class="tx-row">Aucun bonus enregistré pour le moment.</div>`;
+
+  const history = parseHistoryRecords(currentProfile?.history_records);
+  const bonuses = history.filter((item) => {
+    const typeText = String(item?.type || "").toLowerCase();
+    return typeText.includes("bonus") || typeText.includes("parrain") || typeText.includes("referral");
+  });
+
+  const totalBonus = bonuses.reduce((sum, item) => sum + Math.abs(parseNumericAmount(item?.amount)), 0);
+
+  if (totalEl) totalEl.textContent = `$${totalBonus.toFixed(2)}`;
+  if (listEl) {
+    listEl.innerHTML = bonuses.length
+      ? bonuses
+          .map((b) => {
+            const amt = Math.abs(parseNumericAmount(b?.amount));
+            const dt = b?.date || b?.created_at || "-";
+            return `
+              <div class="tx-row">
+                <div><strong>${b?.type || "Bonus parrainage"}</strong><br><small style="color:var(--muted)">${dt}</small></div>
+                <div style="text-align:right"><strong>+$${amt.toFixed(2)}</strong></div>
+              </div>`;
+          })
+          .join("")
+      : `<div class="tx-row">Aucun bonus enregistré pour le moment.</div>`;
+  }
 }
 
 setInterval(() => {
