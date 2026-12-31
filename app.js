@@ -35,6 +35,7 @@ let serverDepositsCache = [];
 let lockedWithdrawAddress = "";
 let withdrawAddressCleared = false;
 let isSubmittingDeposit = false;
+let isRedeemingSignal = false;
 let realtimeChannel = null;
 let supportNoticeTimeout = null;
 
@@ -282,6 +283,7 @@ function openView(name) {
   updateWithdrawWindowUI();
   updateSignalWindowUI();
   if (name === "signal") {
+    syncDailySignalCode("19h");
     fetchActiveSignalCode();
   } else if (name === "team") {
     loadTeamNetwork(currentProfile);
@@ -403,18 +405,21 @@ let isFetchingSignalCode = false;
 let lastSignalFetchAt = 0;
 
 async function syncDailySignalCode(slot = "19h") {
-  if (typeof supabase === "undefined" || !supabase?.rpc) return;
+  if (!sb?.rpc) return;
   const now = Date.now();
-  if (isFetchingSignalCode || now - lastSignalFetchAt < 15000) return;
+  if (isFetchingSignalCode || now - lastSignalFetchAt < 10000) return;
 
   isFetchingSignalCode = true;
   lastSignalFetchAt = now;
   try {
-    const { data, error } = await supabase.rpc("get_daily_signal_code", { p_slot: slot });
-    if (error || !data) return;
-
-    if (data.is_open && data.code) {
-      currentSignalCode = data.code;
+    const { data, error } = await sb.rpc("get_daily_signal_code", { p_slot: slot });
+    if (error) {
+      console.log("Erreur get_daily_signal_code :", error.message);
+      return;
+    }
+    const payload = Array.isArray(data) ? data[0] : data;
+    if (payload?.is_open && payload?.code) {
+      currentSignalCode = String(payload.code).trim();
       const codeEl = document.getElementById("daily-signal-code");
       if (codeEl) codeEl.textContent = currentSignalCode;
     }
@@ -445,7 +450,6 @@ function updateSignalWindowUI() {
     if (!currentSignalCode) syncDailySignalCode("19h");
   }
 }
-
 
 function updateWithdrawWindowUI() {
   const win = getWithdrawWindowState();
@@ -577,7 +581,6 @@ async function loadTeamNetwork(prof) {
   }
 }
 
-
 function setHistoryFilter(filter) {
   historyFilter = filter || "all";
   document.querySelectorAll("[data-tx-filter]").forEach((btn) => {
@@ -633,7 +636,7 @@ function refreshDepositUI(deposits = serverDepositsCache) {
     if (el) el.textContent = val;
   };
 
-    const dbTotalAssets = dbBalance + dbDailyGains;
+  const dbTotalAssets = dbBalance + dbDailyGains;
   setText("total-assets", `$${dbTotalAssets.toFixed(2)}`);
   setText("kpi-portfolio", `$${dbBalance.toFixed(2)}`);
   setText("kpi-daily", `+$${dbDailyGains.toFixed(2)}`);
@@ -664,6 +667,7 @@ function subscribeStratosRealtime() {
       await refreshDashboard();
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "daily_signals" }, async () => {
+      await syncDailySignalCode("19h");
       await fetchActiveSignalCode();
     })
     .subscribe();
@@ -688,7 +692,9 @@ async function fetchActiveSignalCode() {
     console.log("Erreur lecture daily_signals :", error.message);
     return;
   }
-  currentSignalCode = data?.code ? String(data.code).trim() : null;
+  if (data?.code) {
+    currentSignalCode = String(data.code).trim();
+  }
   updateSignalWindowUI();
 }
 
@@ -730,6 +736,7 @@ async function refreshDashboard() {
     document.getElementById("admin-menu-card")?.classList.toggle("hidden", currentProfile?.role !== "admin");
 
     await loadTeamNetwork(currentProfile);
+    await syncDailySignalCode("19h");
     await fetchActiveSignalCode();
     updateWithdrawWindowUI();
     const deposits = await fetchServerDeposits();
@@ -799,9 +806,51 @@ document.getElementById("deposit-form")?.addEventListener("submit", async (e) =>
   }
 });
 
-document.getElementById("redeem-form")?.addEventListener("submit", (e) => {
+document.getElementById("redeem-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
-  toast("Validation gérée par l'administrateur.");
+  if (!sb || !currentUser) return toast("Connectez-vous d'abord.");
+  if (isRedeemingSignal) return toast("Validation déjà en cours…");
+
+  const win = getSignalWindowState();
+  if (!win.isOpen) return toast(`La fenêtre du signal (${win.label}) est fermée.`);
+
+  const inputEl = document.getElementById("redeem-code-input");
+  const code = (inputEl?.value || "").trim().toUpperCase();
+  if (!code) return toast("Saisissez le code du signal.");
+
+  const submitBtn = e.target.querySelector("button[type='submit']");
+  isRedeemingSignal = true;
+  if (submitBtn) submitBtn.disabled = true;
+
+  try {
+    const balance = Number(currentProfile?.balance || 0);
+    const rate = getRate(balance);
+    const { data, error } = await sb.rpc("claim_daily_signal", {
+      p_user_id: currentProfile?.id || currentUser.id,
+      p_slot: "19h",
+      p_code: code,
+      p_rate: rate
+    });
+
+    if (error) {
+      return toast("Validation : " + error.message, 5000);
+    }
+
+    const res = Array.isArray(data) ? data[0] : data;
+    if (res && res.ok === false) {
+      return toast(res.message || "Code invalide ou déjà réclamé.", 5000);
+    }
+
+    if (inputEl) inputEl.value = "";
+    const gain = Number(res?.gain ?? res?.credited ?? 0);
+    toast(gain > 0 ? `Signal validé (+$${gain.toFixed(2)} sur gains journaliers).` : "Signal validé.");
+    await refreshDashboard();
+  } catch (_err) {
+    toast("Erreur réseau lors de la validation du signal.");
+  } finally {
+    isRedeemingSignal = false;
+    if (submitBtn) submitBtn.disabled = !getSignalWindowState().isOpen;
+  }
 });
 
 document.getElementById("withdraw-form")?.addEventListener("submit", async (e) => {
